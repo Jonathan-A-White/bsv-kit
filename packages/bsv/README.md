@@ -80,7 +80,13 @@ minutes) - Postern's "licence is on its way" (mw-1589l.24). The app keeps the pe
 A licence an issuer minted to the key (Postern's Issue a licence) is funded by the issuer, so the holder's
 own history never lists it: pass `issuer: <the issuer's public key hex>` and the check also reads the issuer's
 history, counts only a mint the issuer signed and honours the issuer's signed revoke record, as Postern's
-backend does. Without `issuer` only the holder's own history is read. A revoke's signature is checked only when
+backend does. Without `issuer` only the holder's own history is read.
+
+More than one issuer may mint licences for the same app: pass `issuers: [keyA, keyB]` (hex public keys; joined to
+`issuer` when both are given). A licence counts when any one of them signed its mint, and the held or revoked answer
+names that issuer: `{ state: 'held', issuer: keyB, ... }`. Only the issuer that signed a mint can revoke it; a
+revoke signed by another listed issuer is ignored. `issuer` is absent from the answer when no issuer was named, and
+`findLicence` still returns `{ txid, vout, collection }`. A revoke's signature is checked only when
 it names one of the holder's mints, so the issuer's revokes of other licences cost nothing. `findLicenceForAddress` is
 `findLicence` for a holder known by testnet address.
 

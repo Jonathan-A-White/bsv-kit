@@ -2,6 +2,12 @@
 
 Newest first. Breaking changes come first in a release, each with its migration in one sentence.
 
+## Unreleased
+
+- New: `licenceStatus`, `findLicence` and `hasLicence` take `issuers` (several issuer keys; any one signing the mint makes
+  the licence count, only that issuer's revoke ends it), and a held or revoked `licenceStatus` names the `issuer` that
+  signed the mint. The single `issuer` option works as before (mw-cvwm1u.1).
+
 ## 0.2.0 (2026-10-16)
 
 Everything since 0.1.0 (the v0.1.0 tag of 2026-10-09); the version number was raised on 2026-10-09 and the tag v0.2.0 is

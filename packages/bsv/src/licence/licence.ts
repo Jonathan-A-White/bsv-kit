@@ -8,7 +8,8 @@
 // its token is a contract-locked output no address lists, so it is found only in the ISSUER's address
 // history, as Postern's backend does (server/internal/licence). Name the issuer (`issuer`, its public
 // key) to read that history too; the backend's issuer rule then applies as it does there: a mint counts
-// only if the issuer signed it, and the issuer's signed revoke (W) record ends a licence.
+// only if the issuer signed it, and the issuer's signed revoke (W) record ends a licence. Several issuers
+// may be named (`issuers`): a mint counts if any one signed it, and only that issuer's revoke ends it.
 //
 // Postern caches the answer and a "mint pending" marker in its own store; here the marker is an input
 // (`pending`) and the answer is returned, so the app keeps whatever it likes.
@@ -43,10 +44,10 @@ export interface MintPending {
 }
 
 export type LicenceStatus =
-  /** A mint in the collection with no later transfer. */
-  | { state: 'held'; outpoint: LicenceOutpoint; collection: string; checkedAt: string }
-  /** A mint in the collection, and a later transfer moved it away. */
-  | { state: 'revoked'; outpoint: LicenceOutpoint; collection: string; checkedAt: string }
+  /** A mint in the collection with no later transfer. `issuer` is the issuer key (lowercase hex) that signed the mint; absent when no issuer was named. */
+  | { state: 'held'; outpoint: LicenceOutpoint; collection: string; issuer?: string; checkedAt: string }
+  /** A mint in the collection, and a later transfer or revoke moved it away. `issuer` is the issuer that signed the mint, and so the only one whose revoke counts. */
+  | { state: 'revoked'; outpoint: LicenceOutpoint; collection: string; issuer?: string; checkedAt: string }
   /** No mint yet, but one was broadcast within the grace period: WhatsOnChain is still indexing it. */
   | { state: 'indexing'; txid: string; broadcastAt: string; checkedAt: string }
   | { state: 'none'; checkedAt: string };
@@ -57,6 +58,9 @@ export interface LicenceOptions {
   /** The issuer's public key (hex). Reads the issuer's address history as well as the holder's, counts only a
    * mint the issuer signed, and honours the issuer's revokes: how a licence the issuer funded is found. */
   issuer?: string;
+  /** Several issuers' public keys (hex): a licence counts when any one of them signed its mint, and only the
+   * issuer that signed the mint can revoke it. Joined to `issuer` when both are given. */
+  issuers?: readonly string[];
   /** The mint the app broadcast and is waiting to see; read only by licenceStatus. */
   pending?: MintPending;
   /** Defaults to DEFAULT_GRACE_MS. */
@@ -177,38 +181,53 @@ async function historyOf(address: string, reader: ChainReader) {
   return [...confirmed, ...unconfirmed];
 }
 
-/** Every mint of the collections naming this address holder, and every origin a transfer or a revoke moved away. */
-async function scan(address: string, collections: readonly string[], reader: ChainReader, issuerKeyHex?: string, txCache?: TransactionCache) {
-  const issuerAddress = issuerKeyHex ? addressForPublicKey(issuerKeyHex) : undefined;
+/** Every mint of the collections naming this address holder, and every origin a transfer or a revoke moved away.
+ * `issuerKeys` are the issuers' public keys (lowercase hex): a mint counts when any one of them signed it, and a
+ * revoke ends it only when the issuer that signed the mint also signed the revoke. */
+async function scan(address: string, collections: readonly string[], reader: ChainReader, issuerKeys: readonly string[], txCache?: TransactionCache) {
   const own = await historyOf(address, reader);
-  const issuerHistory = !issuerAddress ? [] : issuerAddress === address ? own : await historyOf(issuerAddress, reader);
-  const inIssuerHistory = new Set(issuerHistory.map((entry) => entry.txid));
+  const issuerHistories = new Map<string, Set<string>>();
+  const issuerEntries: { txid: string }[] = [];
+  for (const key of issuerKeys) {
+    const issuerAddress = addressForPublicKey(key);
+    const entries = issuerAddress === address ? own : await historyOf(issuerAddress, reader);
+    issuerHistories.set(key, new Set(entries.map((entry) => entry.txid)));
+    issuerEntries.push(...entries);
+  }
+  const inAnyIssuerHistory = new Set(issuerEntries.map((entry) => entry.txid));
   const seen = new Set<string>();
-  const history = [...own, ...issuerHistory].filter((entry) => !seen.has(entry.txid) && seen.add(entry.txid));
+  const history = [...own, ...issuerEntries].filter((entry) => !seen.has(entry.txid) && seen.add(entry.txid));
 
   const txs = new Transactions(reader, txCache);
   await txs.load(history.map((entry) => entry.txid));
-  const mints: FoundLicence[] = [];
+  const mints: (FoundLicence & { issuer?: string })[] = [];
   const transferred = new Set<string>();
-  const revokes: { origin: string; txHex: string }[] = [];
+  const revokes: { txid: string; origin: string; txHex: string }[] = [];
   for (const entry of history) {
     const txHex = await txs.get(entry.txid);
     for (const record of findTypedRecords(txHex)) {
       if (record.recordType === 'W') {
-        // The issuer's revoke: signed by the issuer and found in the issuer's own history. Who signed it is
-        // checked below, and only for a revoke naming one of this holder's mints: no other can change the answer.
-        if (!issuerKeyHex || !inIssuerHistory.has(entry.txid)) continue;
+        // An issuer's revoke: signed by that issuer and found in its own history. Who signed it is checked
+        // below, and only for a revoke naming one of this holder's mints: no other can change the answer.
+        if (!inAnyIssuerHistory.has(entry.txid)) continue;
         const payload = decodePayload(record);
         if (payload?.kind !== 'revoke' || typeof payload.origin !== 'string') continue;
-        revokes.push({ origin: payload.origin.toLowerCase(), txHex });
+        revokes.push({ txid: entry.txid, origin: payload.origin.toLowerCase(), txHex });
         continue;
       }
       const payload = decodePayload(record);
       if (!payload) continue;
       if (record.recordType === 'M' && typeof payload.collection === 'string' && typeof payload.holder === 'string') {
         if (!collections.includes(payload.collection) || payload.holder !== address) continue;
-        if (issuerKeyHex && !(await signedBy(txHex, issuerKeyHex, txs))) continue;
-        mints.push({ txid: entry.txid, vout: 0, collection: payload.collection });
+        let signer: string | undefined;
+        for (const key of issuerKeys) {
+          if (await signedBy(txHex, key, txs)) {
+            signer = key;
+            break;
+          }
+        }
+        if (issuerKeys.length > 0 && signer === undefined) continue;
+        mints.push({ txid: entry.txid, vout: 0, collection: payload.collection, ...(signer === undefined ? {} : { issuer: signer }) });
       } else if (record.recordType === 'TR' && typeof payload.origin === 'string' && typeof payload.to === 'string') {
         transferred.add(payload.origin);
       }
@@ -218,7 +237,8 @@ async function scan(address: string, collections: readonly string[], reader: Cha
     const origin = `${mint.txid}:${mint.vout}`;
     for (const revoke of revokes) {
       if (transferred.has(origin)) break;
-      if (revoke.origin === origin && issuerKeyHex && (await signedBy(revoke.txHex, issuerKeyHex, txs))) transferred.add(origin);
+      if (revoke.origin !== origin || mint.issuer === undefined) continue;
+      if (issuerHistories.get(mint.issuer)?.has(revoke.txid) && (await signedBy(revoke.txHex, mint.issuer, txs))) transferred.add(origin);
     }
   }
 
@@ -233,6 +253,15 @@ async function scan(address: string, collections: readonly string[], reader: Cha
   };
   return { live: latest(true), moved: latest(false) };
 }
+
+/** The issuers an options object names, `issuer` first, as distinct lowercase keys (an empty string names none, as before). */
+function issuerKeys(options: LicenceOptions): string[] {
+  const named = [...(options.issuer === undefined ? [] : [options.issuer]), ...(options.issuers ?? [])];
+  return [...new Set(named.filter((key) => key !== '').map((key) => key.toLowerCase()))];
+}
+
+/** The issuer a mint names, as a property to spread: absent when no issuer rule applied. */
+const issuerOf = (mint: { issuer?: string }): { issuer?: string } => (mint.issuer === undefined ? {} : { issuer: mint.issuer });
 
 const asList = (collection: string | readonly string[]): readonly string[] => (typeof collection === 'string' ? [collection] : collection);
 
@@ -258,7 +287,8 @@ export async function findLicenceForAddress(
   options: LicenceOptions = {},
 ): Promise<FoundLicence | null> {
   const reader = options.reader ?? new WhatsOnChainReader();
-  return (await scan(address, asList(collection), reader, options.issuer?.toLowerCase(), options.txCache)).live;
+  const { live } = await scan(address, asList(collection), reader, issuerKeys(options), options.txCache);
+  return live && { txid: live.txid, vout: live.vout, collection: live.collection };
 }
 
 /** Whether the key holds a mint in the collection with no later transfer. */
@@ -279,13 +309,13 @@ export async function licenceStatus(
   const reader = options.reader ?? new WhatsOnChainReader();
   const now = (options.now ?? Date.now)();
   const checkedAt = new Date(now).toISOString();
-  const { live, moved } = await scan(addressForPublicKey(publicKeyHex), asList(collection), reader, options.issuer?.toLowerCase(), options.txCache);
+  const { live, moved } = await scan(addressForPublicKey(publicKeyHex), asList(collection), reader, issuerKeys(options), options.txCache);
 
-  if (live) return { state: 'held', outpoint: { txid: live.txid, vout: live.vout }, collection: live.collection, checkedAt };
+  if (live) return { state: 'held', outpoint: { txid: live.txid, vout: live.vout }, collection: live.collection, ...issuerOf(live), checkedAt };
   const { pending } = options;
   if (pending && now - Date.parse(pending.broadcastAt) <= (options.graceMs ?? DEFAULT_GRACE_MS)) {
     return { state: 'indexing', txid: pending.txid, broadcastAt: pending.broadcastAt, checkedAt };
   }
-  if (moved) return { state: 'revoked', outpoint: { txid: moved.txid, vout: moved.vout }, collection: moved.collection, checkedAt };
+  if (moved) return { state: 'revoked', outpoint: { txid: moved.txid, vout: moved.vout }, collection: moved.collection, ...issuerOf(moved), checkedAt };
   return { state: 'none', checkedAt };
 }
