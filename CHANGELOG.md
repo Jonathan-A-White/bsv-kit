@@ -7,6 +7,11 @@ Each library keeps its own changelog; this one records the repo's releases (the 
 - [@bsv-kit/bsv](packages/bsv/CHANGELOG.md)
 - [@bsv-kit/grist](packages/grist/CHANGELOG.md)
 
+## Unreleased
+
+- New: grist 0.3.0 takes a `text/csv` file (up to 200 KiB) for a grist that forwards to the Mayor, and exports the one list
+  of file types and caps (`GRIST_FILE_TYPES`); see [the grist changelog](packages/grist/CHANGELOG.md) (mw-rfjjzd.13).
+
 ## v1.0.0 (2026-10-17)
 
 bsv-kit keeps only what needs a BSV key: bsv and grist. Five libraries and the composer demo moved out, to the two new

@@ -6,21 +6,30 @@ import { door } from 'bsv-kit/bsv';
 import { GristInputError } from './errors.js';
 import { fetchMill } from './mill.js';
 import { recordScriptHex, sealBytes, sealEnvelope } from './seal.js';
-import type { Attachment, Envelope, GristFile, GristHeader, GristPlaintext, Photo, SentGrist } from './types.js';
+import { GRIST_FILE_TYPES } from './types.js';
+import type { Attachment, Envelope, GristFile, GristFileType, GristHeader, GristPlaintext, Photo, SentGrist } from './types.js';
 
 const { BackendUnreachableError, RefusedError, withTimeout } = door;
 type Door = InstanceType<typeof door.Door>;
 
 /** The most photos one grist carries (section 19). */
 export const MAX_PHOTOS = 4;
+const typeOf = (kind: GristFileType['kind']): GristFileType => GRIST_FILE_TYPES.find((t) => t.kind === kind)!;
 /** 8 MB: the cap on one photo, checked before any upload (section 8). */
-export const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+export const MAX_PHOTO_BYTES = typeOf('photo').maxBytes;
 /** What a grist may carry (section 19). */
-export const PHOTO_MIMES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const PHOTO_MIMES = typeOf('photo').mimes;
 /** The recordings a grist may carry under `attachments`. */
-export const AUDIO_MIMES = ['audio/webm', 'audio/ogg', 'audio/mp4'] as const;
+export const AUDIO_MIMES = typeOf('audio').mimes;
 /** 8 MiB: the cap on all the audio of one grist together, checked before any upload. */
-export const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+export const MAX_AUDIO_BYTES = typeOf('audio').maxBytes;
+/** The text files a grist may carry under `attachments`, for a grist that forwards to the Mayor. */
+export const TEXT_MIMES = typeOf('text').mimes;
+/** 200 KiB: the cap on one text file, checked before any upload. */
+export const MAX_TEXT_BYTES = typeOf('text').maxBytes;
+/** One kind's types as a phrase ('a, b or c'), and every kind's, for a refusal line: built from GRIST_FILE_TYPES. */
+const listOf = (type: GristFileType): string => type.mimes.length === 1 ? type.mimes[0] : `${type.mimes.slice(0, -1).join(', ')} or ${type.mimes[type.mimes.length - 1]}`;
+const ALL_TYPES = GRIST_FILE_TYPES.map(listOf).join(', or ');
 /** The names the mill takes for an app and a kind (millwright's gristKind). */
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -35,11 +44,12 @@ export interface SendGristParams {
   v: string;
   /** The app's request, in the app's own schema. */
   input: unknown;
-  /** Photos: image/jpeg, image/png or image/webp, at most 8 MB each; each may carry a `name`. With `attachments`,
+  /** Photos (GRIST_FILE_TYPES lists the types), at most 8 MB each; each may carry a `name`. With `attachments`,
    * at most 4 files in all. Absent means none. */
   photos?: Photo[];
-  /** Photos and recordings (audio/webm, audio/ogg, audio/mp4; all the audio together at most 8 MiB), sent after
-   * `photos`, each with an optional `name`. */
+  /** Photos, recordings (audio/webm, audio/ogg, audio/mp4; all the audio together at most 8 MiB) and text/csv files
+   * (at most 200 KiB each, for a grist that forwards to the Mayor), sent after `photos`, each with an optional `name`.
+   * GRIST_FILE_TYPES is the list. */
   attachments?: GristFile[];
   model?: string;
   effort?: GristHeader['effort'];
@@ -51,7 +61,7 @@ export interface SendGristParams {
   ts?: number;
 }
 
-/** The mime without its parameters ('audio/webm;codecs=opus' becomes 'audio/webm'), lower-case. */
+/** The mime without its parameters ('audio/webm;codecs=opus' becomes 'audio/webm', 'text/csv; charset=utf-8' becomes 'text/csv'), lower-case. */
 const baseMime = (mime: string): string => mime.split(';')[0].trim().toLowerCase();
 
 /** Every file the grist carries, in the order the grind sees them: `photos`, then `attachments` (whose mimes are
@@ -98,7 +108,7 @@ function check(params: SendGristParams): void {
   if (!NAME.test(params.kind)) throw new GristInputError(`The kind ${JSON.stringify(params.kind)} must be lower-case letters, digits, - or _.`);
   if (!params.v.trim()) throw new GristInputError('A grist needs the version of the app’s request schema.');
   for (const photo of params.photos ?? []) {
-    if (!(PHOTO_MIMES as readonly string[]).includes(photo.mime)) throw new GristInputError(`${photo.mime} is not a photo a grist carries: use image/jpeg, image/png or image/webp.`);
+    if (!(PHOTO_MIMES as readonly string[]).includes(photo.mime)) throw new GristInputError(`${photo.mime} is not a photo a grist carries: use ${listOf(typeOf('photo'))}.`);
   }
   const files = filesOf(params);
   if (files.length > MAX_PHOTOS) throw new GristInputError(`${files.length} files is over the ${MAX_PHOTOS} a grist may carry.`);
@@ -109,8 +119,10 @@ function check(params: SendGristParams): void {
     }
     if ((AUDIO_MIMES as readonly string[]).includes(file.mime)) {
       audioBytes += file.bytes.length;
+    } else if ((TEXT_MIMES as readonly string[]).includes(file.mime)) {
+      if (file.bytes.length > MAX_TEXT_BYTES) throw new GristInputError(`A ${file.mime} file of ${file.bytes.length} bytes is over the ${MAX_TEXT_BYTES} bytes (200 KiB) a text file may be.`);
     } else if (!(PHOTO_MIMES as readonly string[]).includes(file.mime)) {
-      throw new GristInputError(`${file.mime || 'a file of no type'} is not a file a grist carries: use image/jpeg, image/png or image/webp, or audio/webm, audio/ogg or audio/mp4.`);
+      throw new GristInputError(`${file.mime || 'a file of no type'} is not a file a grist carries: use ${ALL_TYPES}.`);
     } else if (file.bytes.length > MAX_PHOTO_BYTES) {
       throw new GristInputError(`A photo of ${file.bytes.length} bytes is over the ${MAX_PHOTO_BYTES} bytes (8 MB) a photo may be.`);
     }

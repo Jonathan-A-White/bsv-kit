@@ -272,6 +272,62 @@ describe('sendGrist: attachments (audio, names)', () => {
   });
 });
 
+describe('sendGrist: a text/csv file (for a grist that forwards to the Mayor)', () => {
+  const KB = 1000;
+  const csv = (bytes: number, mime = 'text/csv') => ({ bytes: new Uint8Array(bytes).fill(44), mime, name: 'library.csv' });
+
+  it('accepts a 150 KB csv, uploads it and lists it with its mime and name', async () => {
+    const { backend, d } = setup();
+    await sendGrist({ door: d, key: PHONE_KEY, app: 'lampas', kind: 'library', v: '1', input: INPUT, attachments: [csv(150 * KB)] });
+    expect(backend.seen.filter((s) => s.path === '/blobs')).toHaveLength(1);
+    const plain = decryptAsMill(postedEnvelope(backend.seen).envelope.ct as string) as { attachments: { mime: string; name?: string }[] };
+    expect(plain.attachments.map((a) => [a.mime, a.name])).toEqual([['text/csv', 'library.csv']]);
+  });
+
+  it('drops a charset suffix, and takes exactly 200 KB', async () => {
+    const { backend, d } = setup();
+    await sendGrist({ door: d, key: PHONE_KEY, app: 'lampas', kind: 'library', v: '1', input: INPUT, attachments: [csv(grist.MAX_TEXT_BYTES, 'text/csv; charset=utf-8')] });
+    const plain = decryptAsMill(postedEnvelope(backend.seen).envelope.ct as string) as { attachments: { mime: string }[] };
+    expect(plain.attachments.map((a) => a.mime)).toEqual(['text/csv']);
+    expect(grist.MAX_TEXT_BYTES).toBe(200 * 1024);
+  });
+
+  it('refuses a 250 KB csv naming the cap, before anything is sent', async () => {
+    const { backend, d } = setup();
+    const err = await sendGrist({ door: d, key: PHONE_KEY, app: 'lampas', kind: 'library', v: '1', input: INPUT, attachments: [csv(250 * KB)] }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(grist.GristInputError);
+    expect((err as Error).message).toContain('text/csv');
+    expect((err as Error).message).toContain(String(grist.MAX_TEXT_BYTES));
+    expect(backend.seen).toEqual([]);
+  });
+
+  it('refuses a text/html file naming the list, which names text/csv', async () => {
+    const { backend, d } = setup();
+    const err = await sendGrist({ door: d, key: PHONE_KEY, app: 'lampas', kind: 'library', v: '1', input: INPUT, attachments: [csv(10, 'text/html')] }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(grist.GristInputError);
+    const message = (err as Error).message;
+    for (const mime of grist.GRIST_FILE_TYPES.flatMap((t) => t.mimes)) expect(message).toContain(mime);
+    expect(message).toContain('text/csv');
+    expect(backend.seen).toEqual([]);
+  });
+
+  it('is not a photo: the photos list still refuses it', async () => {
+    const { backend, d } = setup();
+    await expect(sendGrist({ door: d, key: PHONE_KEY, app: 'lampas', kind: 'library', v: '1', input: INPUT, photos: [csv(10)] })).rejects.toBeInstanceOf(grist.GristInputError);
+    expect(backend.seen).toEqual([]);
+  });
+
+  it('exports the one list of types and caps the apps read, and the older constants agree with it', () => {
+    expect(grist.GRIST_FILE_TYPES).toEqual([
+      { kind: 'photo', mimes: ['image/jpeg', 'image/png', 'image/webp'], maxBytes: 8 * 1024 * 1024, total: false },
+      { kind: 'audio', mimes: ['audio/webm', 'audio/ogg', 'audio/mp4'], maxBytes: 8 * 1024 * 1024, total: true },
+      { kind: 'text', mimes: ['text/csv'], maxBytes: 200 * 1024, total: false },
+    ]);
+    expect(grist.PHOTO_MIMES).toEqual(grist.GRIST_FILE_TYPES[0].mimes);
+    expect(grist.AUDIO_MIMES).toEqual(grist.GRIST_FILE_TYPES[1].mimes);
+  });
+});
+
 describe('sendGristRecord', () => {
   it('returns txid, seq and mill from the backend and the pinned mill key', async () => {
     const { backend, d } = setup();

@@ -42,7 +42,12 @@ const answer = await grist.awaitAnswer(txid, { door: d, key, signal }); // polls
 ### Recordings, names, and keeping the cursor yourself
 
 `attachments` takes photos and recordings (`audio/webm`, `audio/ogg`, `audio/mp4`; a codec suffix
-such as `;codecs=opus` is dropped), after `photos`, at most 4 files in all. All the audio of one
+such as `;codecs=opus` is dropped), after `photos`, at most 4 files in all.
+A `text/csv` file (at most 200 KiB, `MAX_TEXT_BYTES`; `attachments` only, never `photos`) is for a grist that forwards to
+the Mayor: the client takes it, but the mill refuses it to a grind a model reads. The types and caps are one exported
+constant, `grist.GRIST_FILE_TYPES` (`[{ kind, mimes, maxBytes, total }]`, the audio cap being for all the audio together):
+read it instead of repeating the list; `PHOTO_MIMES`, `AUDIO_MIMES`, `TEXT_MIMES` and the `MAX_*_BYTES` are read from it.
+A refusal names the types, so it names `text/csv`. All the audio of one
 grist together may be at most 8 MiB (`MAX_AUDIO_BYTES`); a photo is still capped at 8 MB. Any file
 may carry a `name` (a base name, no folders), which goes on the wire as protocol section 8 allows.
 `sendGristRecord` returns `{ txid, seq, mill }` for an app that keeps them (in IndexedDB, say);

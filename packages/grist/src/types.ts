@@ -27,6 +27,24 @@ export interface GristPlaintext {
   attachments: Attachment[];
 }
 
+/** One kind of file a grist may carry: its types (as the wire names them, without parameters), the cap on its
+ * bytes and whether that cap holds for each file (`total: false`) or for all the files of the kind together. */
+export interface GristFileType {
+  kind: 'photo' | 'audio' | 'text';
+  mimes: readonly string[];
+  maxBytes: number;
+  total: boolean;
+}
+
+/** The file types a grist may carry and their caps: the one list, so an app reads it instead of repeating it.
+ * A text file (text/csv) is for a grist that forwards to the Mayor (the mill refuses it to a grind a model reads);
+ * the client cannot tell which grind that is, so the mill has the last word on it. */
+export const GRIST_FILE_TYPES: readonly GristFileType[] = [
+  { kind: 'photo', mimes: ['image/jpeg', 'image/png', 'image/webp'], maxBytes: 8 * 1024 * 1024, total: false },
+  { kind: 'audio', mimes: ['audio/webm', 'audio/ogg', 'audio/mp4'], maxBytes: 8 * 1024 * 1024, total: true },
+  { kind: 'text', mimes: ['text/csv'], maxBytes: 200 * 1024, total: false },
+];
+
 /** A photo to send: its bytes and its type (image/jpeg, image/png or image/webp), and optionally its base name
  * (no folders). */
 export interface Photo {
@@ -35,8 +53,9 @@ export interface Photo {
   name?: string;
 }
 
-/** A file to send under `attachments`: a photo, or a recording (audio/webm, audio/ogg or audio/mp4). A codec
- * suffix on the mime ('audio/webm;codecs=opus') is dropped on the wire. `name` is optional, a base name. */
+/** A file to send under `attachments`: a photo, a recording (audio/webm, audio/ogg or audio/mp4) or a text/csv file
+ * (at most 200 KiB, for a grist that forwards to the Mayor); GRIST_FILE_TYPES is the list. A parameter on the mime
+ * ('audio/webm;codecs=opus') is dropped on the wire. `name` is optional, a base name. */
 export type GristFile = Photo;
 
 /** What sending a grist gives back: the grist's id (`direct:…`), its place in the backend's sequence and the

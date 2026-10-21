@@ -2,6 +2,16 @@
 
 Newest first. Breaking changes come first in a release, each with its migration in one sentence.
 
+## 0.3.0 (2026-10-21)
+
+- New: a `GristFile` may be `text/csv`, up to 200 KiB (`MAX_TEXT_BYTES`), for a grist that forwards to the Mayor; the client
+  cannot tell which grind that is, so the mill still refuses it to a grind a model reads. A refusal line names `text/csv`
+  (mw-rfjjzd.13).
+- New: `GRIST_FILE_TYPES`, the one list of file types and byte caps (photo, audio, text), and `TEXT_MIMES`; `PHOTO_MIMES`,
+  `AUDIO_MIMES`, `MAX_PHOTO_BYTES` and `MAX_AUDIO_BYTES` are read from it, with the same values. An app reads the list
+  instead of repeating it. `PHOTO_MIMES` and `AUDIO_MIMES` are typed `readonly string[]` now, not tuples of literals
+  (mw-rfjjzd.13).
+
 ## 0.2.0 (2026-10-16)
 
 Everything since 0.1.0 (the v0.1.0 tag of 2026-10-09); the version number was raised on 2026-10-09 and the tag v0.2.0 is
