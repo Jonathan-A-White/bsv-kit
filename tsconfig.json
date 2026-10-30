@@ -4,8 +4,10 @@
     "noEmit": true,
     "resolveJsonModule": true,
     "types": ["node"],
+    "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": {
+      "bsv-kit/bsv/react": ["packages/bsv/src/react.ts"],
       "bsv-kit/bsv": ["packages/bsv/src/index.ts"],
       "bsv-kit/testing": ["packages/grist/src/testing.ts"]
     }

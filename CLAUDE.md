@@ -39,7 +39,9 @@ GitHub by commit or by tag works.
   bsv alone. bsv-kit is only what needs a BSV key: composer, speech and the speech and mic test fakes live in voice-kit,
   whats-new and tips in pwa-kit (CHANGELOG.md, v1.0.0).
 - No UI and no DOM (`window`, `document`, `navigator`) inside bsv and grist; the example page lives
-  under `examples/`.
+  under `examples/`. The one exception is bsv's React licence layer, `packages/bsv/src/licence/react/` (entry
+  `bsv-kit/bsv/react`): it reaches the page only through `globalThis` and an injected storage, and the main entry imports
+  none of it (`packages/bsv/tests/react-entry.test.ts`).
 - TypeScript strict, ESM (NodeNext: relative imports end in `.js`). Lint forbids explicit `any`.
 - Test-first: write the failing test before the code that makes it pass. Tests live in each
   package's `tests/`.

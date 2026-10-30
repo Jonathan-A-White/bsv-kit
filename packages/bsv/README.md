@@ -101,3 +101,39 @@ const status = await licence.licenceStatus(publicKeyHex, 'legend', {
   txCache: { get: (txid) => db.get('txs', txid), set: (txid, hex) => db.put('txs', hex, txid) },
 });
 ```
+
+## The licence in a React app: `bsv-kit/bsv/react`
+
+A React layer over the licence reader, lifted from Lampas's gate. It is its own entry, so the main `bsv-kit/bsv`
+imports no React and an app without React uses bsv alone; this one needs `react` 18 or later (an optional peer
+dependency). Three exports:
+
+- `LicenceProvider` runs one check of the key's licence and shares the answer with everything beneath it. It checks on
+  open and when the page comes back into view, and keeps asking while a mint is still being indexed.
+- `useLicence()` reads it: `'licensed'`, `'unlicensed'` or `'checking'`. A `held` answer is kept for 24 hours
+  (`graceMs`) in `localStorage` (or the `storage` prop), so a cold open, an offline open or a flaky lookup reads
+  `'licensed'` at once instead of `'checking'`. `none` and `revoked` end it at once. With no answer and no kept
+  one inside the grace, a failed check reads `'unlicensed'`. With no provider above it reads `'unlicensed'`.
+- `useAiAllowed()` is `true` only when `useLicence()` is `'licensed'`: while the check is out (`'checking'`) the answer is no.
+
+The provider has no issuer, collection or backend of its own; the app names them. Give `issuers` and `collection` for the
+kit's own lookup (`licence.licenceStatus`; `reader` and `txCache` pass through), or a `check(publicKeyHex)` of your own.
+
+```tsx
+import { LicenceProvider, useAiAllowed, useLicence } from 'bsv-kit/bsv/react';
+
+function Tutor() {
+  const licence = useLicence();                       // 'licensed' | 'unlicensed' | 'checking'
+  const ai = useAiAllowed();                          // true only when 'licensed'
+  if (licence === 'checking') return <p>Checking your licence…</p>;
+  return ai ? <button>Ask the tutor</button> : <p>The tutor needs a licence.</p>;
+}
+
+export function App({ publicKeyHex }: { publicKeyHex: string }) {
+  return (
+    <LicenceProvider publicKeyHex={publicKeyHex} issuers={['<the issuer public key hex>']} collection="my-app">
+      <Tutor />
+    </LicenceProvider>
+  );
+}
+```

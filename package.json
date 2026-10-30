@@ -20,6 +20,10 @@
       "types": "./packages/bsv/dist/index.d.ts",
       "default": "./packages/bsv/dist/index.js"
     },
+    "./bsv/react": {
+      "types": "./packages/bsv/dist/react.d.ts",
+      "default": "./packages/bsv/dist/react.js"
+    },
     "./grist": {
       "types": "./packages/grist/dist/index.d.ts",
       "default": "./packages/grist/dist/index.js"
@@ -51,10 +55,24 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^20.19.0",
+    "@types/react": "^19.3.0",
     "eslint": "^9.39.1",
+    "jsdom": "^28.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.48.0",
     "vitest": "^4.0.18"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   }
 }

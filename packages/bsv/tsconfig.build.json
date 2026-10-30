@@ -3,6 +3,7 @@
   "compilerOptions": {
     "composite": true,
     "types": ["node"],
+    "jsx": "react-jsx",
     "declaration": true,
     "rootDir": "src",
     "outDir": "dist",

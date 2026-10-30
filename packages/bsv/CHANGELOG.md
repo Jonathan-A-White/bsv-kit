@@ -2,8 +2,12 @@
 
 Newest first. Breaking changes come first in a release, each with its migration in one sentence.
 
-## Unreleased
+## 0.3.0 (Unreleased)
 
+- New: `bsv-kit/bsv/react`, a React layer over the licence check lifted from Lampas's gate: `LicenceProvider`,
+  `useLicence()` (`'licensed'`, `'unlicensed'` or `'checking'`; the last 'held' answer is kept 24 h in `localStorage`, so a
+  cold open is not `'checking'` for long) and `useAiAllowed()` (true only when licensed). It is its own entry and `react` an
+  optional peer dependency, so `bsv-kit/bsv` still imports no React (mw-mr4xgrw.1).
 - New: `licenceStatus`, `findLicence` and `hasLicence` take `issuers` (several issuer keys; any one signing the mint makes
   the licence count, only that issuer's revoke ends it), and a held or revoked `licenceStatus` names the `issuer` that
   signed the mint. The single `issuer` option works as before (mw-cvwm1u.1).
