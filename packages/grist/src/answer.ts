@@ -73,7 +73,7 @@ async function page(d: Door, since: number, signal: AbortSignal | undefined): Pr
 }
 
 /** Waits `ms`, or rejects when `signal` aborts. */
-function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+export function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new AwaitAbortedError());
     const onAbort = (): void => {

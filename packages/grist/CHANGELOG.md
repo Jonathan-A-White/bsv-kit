@@ -2,6 +2,13 @@
 
 Newest first. Breaking changes come first in a release, each with its migration in one sentence.
 
+## 0.4.0 (2026-10-30)
+
+- New: `grist.createMill({ door, key, licence })` (or `isAllowed`), the one gated mill client an app imports for grist:
+  `send`, `read` and `wait` throw `grist.NotAllowed` before anything is sent or read while the AI is not allowed. Its
+  `reason` is `'checking'` or `'unlicensed'`, and its `message` is one plain line for the screen. `wait` asks the gate at
+  every page. Existing exports are unchanged (mw-mr4xgrw.2).
+
 ## 0.3.0 (2026-10-21)
 
 - New: a `GristFile` may be `text/csv`, up to 200 KiB (`MAX_TEXT_BYTES`), for a grist that forwards to the Mayor; the client

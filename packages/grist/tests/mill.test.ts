@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { door } from 'bsv-kit/bsv';
+import { grist } from '../src/index.js';
+import { BASE, MILL, PHONE_KEY, fakeBackend } from './support/backend.js';
+
+const INPUT = { schemaVersion: '1.1', requestType: 'sweep' };
+const SEND = { app: 'cairn', kind: 'sweep', v: '1.1', input: INPUT };
+
+function setup() {
+  const backend = fakeBackend();
+  const d = new door.Door({ baseUrl: BASE, key: PHONE_KEY, fetch: backend.fetch });
+  return { backend, d };
+}
+
+describe('createMill: the gate', () => {
+  it('with isAllowed false, send throws NotAllowed and the fake Postern receives nothing; with true, the same call reaches it', async () => {
+    const { backend, d } = setup();
+    let allowed = false;
+    const mill = grist.createMill({ door: d, key: PHONE_KEY, isAllowed: () => allowed });
+    await expect(mill.send(SEND)).rejects.toBeInstanceOf(grist.NotAllowed);
+    expect(backend.seen).toEqual([]);
+    allowed = true;
+    const sent = await mill.send(SEND);
+    expect(sent.mill).toBe(MILL.publicKeyHex);
+    expect(backend.seen.some((s) => s.method === 'POST' && s.path === '/messages')).toBe(true);
+  });
+
+  it('the error carries a reason, "checking" or "unlicensed", and one plain line for the screen', async () => {
+    const { backend, d } = setup();
+    let state: 'checking' | 'unlicensed' | 'licensed' = 'checking';
+    const mill = grist.createMill({ door: d, key: PHONE_KEY, licence: () => state });
+    const checking = await mill.send(SEND).catch((e: unknown) => e);
+    expect(checking).toBeInstanceOf(grist.NotAllowed);
+    expect((checking as grist.NotAllowed).reason).toBe('checking');
+    expect((checking as grist.NotAllowed).message).toMatch(/checking/i);
+    state = 'unlicensed';
+    const unlicensed = (await mill.send(SEND).catch((e: unknown) => e)) as grist.NotAllowed;
+    expect(unlicensed.reason).toBe('unlicensed');
+    expect(unlicensed.message).not.toBe((checking as grist.NotAllowed).message);
+    expect(unlicensed.name).toBe('NotAllowed');
+    expect(backend.seen).toEqual([]);
+    state = 'licensed';
+    await mill.send(SEND);
+    expect(backend.seen.length).toBeGreaterThan(0);
+  });
+
+  it('a boolean isAllowed that is false is "unlicensed"', async () => {
+    const { d } = setup();
+    const mill = grist.createMill({ door: d, key: PHONE_KEY, isAllowed: () => false });
+    const err = (await mill.send(SEND).catch((e: unknown) => e)) as grist.NotAllowed;
+    expect(err.reason).toBe('unlicensed');
+  });
+
+  it('read and wait are gated too, and pass through when allowed', async () => {
+    const { backend, d } = setup();
+    let allowed = true;
+    const mill = grist.createMill({ door: d, key: PHONE_KEY, isAllowed: () => allowed });
+    const sent = await mill.send(SEND);
+    backend.reply({ re: sent.txid, status: 'answered', answer: { ok: 1 }, grind: { app: 'cairn', kind: 'sweep', v: '1.1' } });
+    const before = backend.seen.length;
+    allowed = false;
+    await expect(mill.read(sent.txid, { since: 0, mill: sent.mill })).rejects.toBeInstanceOf(grist.NotAllowed);
+    await expect(mill.wait(sent.txid, { mill: sent.mill })).rejects.toBeInstanceOf(grist.NotAllowed);
+    expect(backend.seen.length).toBe(before);
+    allowed = true;
+    const page = await mill.read(sent.txid, { since: 0, mill: sent.mill });
+    expect(page.answer?.status).toBe('answered');
+    const answer = await mill.wait(sent.txid, { mill: sent.mill, intervalMs: 1 });
+    expect(answer.re).toBe(sent.txid);
+  });
+
+  it('a wait is gated at every page: it stops with NotAllowed when the licence goes while it polls', async () => {
+    const { d } = setup();
+    let checks = 0;
+    const mill = grist.createMill({ door: d, key: PHONE_KEY, isAllowed: () => ++checks <= 3 });
+    const sent = await mill.send(SEND); // check 1
+    await expect(mill.wait(sent.txid, { mill: sent.mill, intervalMs: 1 })).rejects.toBeInstanceOf(grist.NotAllowed); // no answer: pages until check 4
+  });
+});

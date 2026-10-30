@@ -8,3 +8,5 @@ export { GRIST_FILE_TYPES } from './types.js';
 export { AwaitAbortedError, GristInputError } from './errors.js';
 export { MAX_PAYLOAD_BYTES, openCt, readRecordScript, recordScriptHex, sealBytes, sealEnvelope, sealerOf } from './seal.js';
 export type { Attachment, AnswerStatus, Envelope, GristAnswer, GristFile, GristFileType, GristHeader, GristPlaintext, GrindRef, Photo, SentGrist } from './types.js';
+export { createMill, NotAllowed } from './mill.js';
+export type { Mill, MillLicence, MillOptions, MillReadOptions, MillSendParams, MillWaitOptions, NotAllowedReason } from './mill.js';

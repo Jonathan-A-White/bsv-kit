@@ -66,6 +66,42 @@ if (answer) show(answer.answer, answer.reading_result);
 else cursor = next; // null: not yet; keep `next` for the next page
 ```
 
+### `createMill`: one gated client, in one file of the app
+
+Whatever is sent to the mill is the AI, and the AI is allowed only on a licensed key. `grist.createMill` binds the door and
+the key and refuses first: while the AI is not allowed, `send`, `read` and `wait` throw `grist.NotAllowed` and nothing
+reaches the backend. `licence` returns `'licensed' | 'unlicensed' | 'checking'` (bsv's `LicenceState`); `isAllowed`
+returns a boolean and its no is `'unlicensed'`. Either is read at every call, and `wait` asks again at every page. The
+error's `reason` is `'checking'` or `'unlicensed'` so a screen can say which, and its `message` is one plain line for it.
+
+An app keeps this in one file, `src/services/mill.ts`, and no other file imports `bsv-kit/grist`:
+
+```ts
+// src/services/mill.ts
+import { door } from 'bsv-kit/bsv';
+import { grist } from 'bsv-kit/grist';
+import { currentLicence } from './licenceNow'; // 'licensed' | 'unlicensed' | 'checking' (bsv's useLicence)
+
+export const { NotAllowed } = grist;
+export const mill = grist.createMill({
+  door: new door.Door({ baseUrl, key }),
+  key,
+  licence: currentLicence,
+});
+
+// anywhere else: import { mill, NotAllowed } from './mill';
+try {
+  const sent = await mill.send({ app: 'cairn', kind: 'sweep', v: '1.1', input: request });
+  const answer = await mill.wait(sent.txid, { mill: sent.mill, signal });
+} catch (err) {
+  if (err instanceof NotAllowed) showLine(err.message, err.reason); // 'checking' or 'unlicensed'
+  else throw err;
+}
+```
+
+`send` is `sendGristRecord` (`{ txid, seq, mill }`), `read` is `readAnswerPage` and `wait` is `awaitAnswer`, each without
+`door` and `key`. The other exports stay as they were.
+
 ### `bsv-kit/testing`: the fake Postern (test-only)
 
 `import { fakePostern } from 'bsv-kit/testing'` is a fake backend behind a `fetch`, for an app's own
