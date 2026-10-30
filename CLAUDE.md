@@ -2,6 +2,15 @@
 
 Development guide for AI assistants (Builders) working on bsv-kit.
 
+<!-- toc -->
+
+- [Gate command](#gate-command)
+- [Layout](#layout)
+- [Conventions](#conventions)
+- [Install notes](#install-notes)
+
+<!-- /toc -->
+
 ## Gate command
 
 ```bash

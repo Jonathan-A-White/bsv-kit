@@ -3,6 +3,15 @@
 The key vault, the door client for signed Postern API calls, and the licence check. Runtime
 dependencies: `@bsv/sdk` and `@scure/bip39`. It imports nothing from grist, so an app can use bsv alone.
 
+<!-- toc -->
+
+- [Install](#install)
+- [A key and a signed call](#a-key-and-a-signed-call)
+- [Modules](#modules)
+- [The licence in a React app: `bsv-kit/bsv/react`](#the-licence-in-a-react-app-bsv-kitbsvreact)
+
+<!-- /toc -->
+
 ## Install
 
 From the repo's tag (there is no registry; `prepare` builds the libraries on install). The repo's
