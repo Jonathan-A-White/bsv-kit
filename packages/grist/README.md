@@ -34,7 +34,8 @@ const answer = await grist.awaitAnswer(txid, { door: d, key, signal }); // polls
   it (`POST /api/blobs`), seals `{grist, input, attachments}` (BRC-78) in a `grist` envelope and
   posts it (`POST /api/messages`). A grist it could not send (5 photos, a type the mill does not
   take, a record over the 20480-byte payload cap) is refused with `GristInputError` before any upload.
-- `awaitAnswer` pages `GET /api/messages?since=` until a grist record from the mill, sealed by the
+- `awaitAnswer` finds the grist by its txid (`GET /api/messages?txid=`, or pass `seq`, the seq `sendGristRecord` returned, to
+  skip that call) and pages `GET /api/messages?since=` from the grist's own seq, never from 0, until a grist record from the mill, sealed by the
   mill, whose `re` is `txid` arrives. `refused` and `failed` resolve too. Aborting `signal` rejects
   with `AwaitAbortedError` (name `AbortError`).
 - `decryptAnswer(ct, key)` opens one answer record's `ct`.
@@ -105,7 +106,7 @@ try {
 ### `bsv-kit/testing`: the fake Postern (test-only)
 
 `import { fakePostern } from 'bsv-kit/testing'` is a fake backend behind a `fetch`, for an app's own
-tests: never import it from code that ships. It answers `/me`, `/blobs`, `/messages` (post and page)
+tests: never import it from code that ships. It answers `/me`, `/blobs`, `/messages` (post, page and by txid)
 and the challenge; `fake.seen` lists the calls, `fake.records` what the page lists, and
 `fake.reply(answer)` adds the mill's sealed answer. `failBlobs`, `failPost`, `postResult` and
 `onPoll` bend it.

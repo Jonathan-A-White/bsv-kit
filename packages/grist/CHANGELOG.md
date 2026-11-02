@@ -2,6 +2,15 @@
 
 Newest first. Breaking changes come first in a release, each with its migration in one sentence.
 
+## 0.5.0 (2026-11-02)
+
+- Fixed: `awaitAnswer` and `mill.wait` no longer read the key's whole history from `since=0`. They look the grist up by its
+  txid (`GET /api/messages?txid=`) and read from its own seq, because its answer is indexed after it; on a key with a long
+  history the read from 0 outlasted a short app open and never reached an answer. They read from 0 only when the backend
+  does not name the grist (mw-026yqg.5).
+- New: `seq` in the options of `awaitAnswer` and `mill.wait`: the grist's seq (`sendGristRecord` returns it), which skips the
+  lookup. `fakePostern` answers `GET /api/messages?txid=` (mw-026yqg.5).
+
 ## 0.4.0 (2026-10-30)
 
 - New: `grist.createMill({ door, key, licence })` (or `isAllowed`), the one gated mill client an app imports for grist:

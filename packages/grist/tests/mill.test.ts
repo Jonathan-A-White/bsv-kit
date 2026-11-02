@@ -77,3 +77,30 @@ describe('createMill: the gate', () => {
     await expect(mill.wait(sent.txid, { mill: sent.mill, intervalMs: 1 })).rejects.toBeInstanceOf(grist.NotAllowed); // no answer: pages until check 4
   });
 });
+
+describe('createMill: wait starts from the grist (mw-026yqg.5)', () => {
+  it('reads from the grist\'s seq, not from 0, however many older answers the key holds', async () => {
+    const { backend, d } = setup();
+    const mill = grist.createMill({ door: d, key: PHONE_KEY, isAllowed: () => true });
+    const sent = await mill.send(SEND);
+    const sentSeq = 51;
+    backend.records = [
+      ...Array.from({ length: 50 }, (_, i) => ({ seq: i + 1, txid: `direct:${String(i + 1).padStart(64, '0')}`, class: 'message', to: 'x', from: 'y', ct: 'z' })),
+      { seq: sentSeq, txid: sent.txid, class: 'grist', to: sent.mill, from: 'y', ct: 'z' },
+    ];
+    backend.reply({ re: sent.txid, status: 'answered', answer: { ok: 1 }, grind: { app: 'cairn', kind: 'sweep', v: '1.1' } });
+    const answer = await mill.wait(sent.txid, { mill: sent.mill, intervalMs: 1 });
+    expect(answer.re).toBe(sent.txid);
+    const reads = backend.seen.filter((s) => s.path.startsWith('/messages?since=')).map((s) => s.path);
+    expect(reads).toEqual([`/messages?since=${sentSeq}`]);
+  });
+
+  it('takes the seq from the caller when it has it, and looks nothing up', async () => {
+    const { backend, d } = setup();
+    const mill = grist.createMill({ door: d, key: PHONE_KEY, isAllowed: () => true });
+    const sent = await mill.send(SEND);
+    backend.reply({ re: sent.txid, status: 'answered', answer: { ok: 1 }, grind: { app: 'cairn', kind: 'sweep', v: '1.1' } });
+    await mill.wait(sent.txid, { mill: sent.mill, intervalMs: 1, seq: 0 });
+    expect(backend.seen.some((s) => s.path.startsWith('/messages?txid='))).toBe(false);
+  });
+});

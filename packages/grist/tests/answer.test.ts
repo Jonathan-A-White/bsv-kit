@@ -103,6 +103,49 @@ describe('awaitAnswer', () => {
     expect(since).toEqual(['/messages?since=0', '/messages?since=1']);
   });
 
+  describe('starts from the grist, not from the start of the key\'s history (mw-026yqg.5)', () => {
+    // fifty older answers to other grists, then this grist at seq 51, then its answer at 52
+    const history = (backend: FakeBackend): void => {
+      const older = Array.from({ length: 50 }, (_, i) => answerRecord('answered', i + 1, { class: 'message' }));
+      const gristRecord = answerRecord('answered', 51, { txid: TXID, class: 'grist', from: PHONE.publicKeyHex, to: MILL.publicKeyHex, signer: PHONE.publicKeyHex });
+      backend.records = [...older, gristRecord, answerRecord('answered', 52)];
+    };
+    const pages = (backend: FakeBackend): string[] => backend.seen.filter((s) => s.path.startsWith('/messages?since=')).map((s) => s.path);
+
+    it('looks the grist up by its txid and reads from its seq, never from 0', async () => {
+      const { backend, d } = setup();
+      history(backend);
+      const answer = await awaitAnswer(TXID, opts(d));
+      expect(answer).toEqual(fixture.answers.answered.plaintext);
+      expect(backend.seen.map((s) => s.path)).toEqual([`/messages?txid=${encodeURIComponent(TXID)}`, '/messages?since=51']);
+    });
+
+    it('takes the grist\'s seq from the caller when it has it (sendGristRecord returns it), and looks nothing up', async () => {
+      const { backend, d } = setup();
+      history(backend);
+      await awaitAnswer(TXID, opts(d, { seq: 51 }));
+      expect(backend.seen.map((s) => s.path)).toEqual(['/messages?since=51']);
+    });
+
+    it('reads from 0 only when the backend does not name the grist', async () => {
+      const { backend, d } = setup();
+      backend.records = [answerRecord('answered', 1)];
+      await awaitAnswer(TXID, opts(d));
+      expect(pages(backend)).toEqual(['/messages?since=0']);
+    });
+
+    it('keeps paging from the cursor after the first page', async () => {
+      const { backend, d } = setup();
+      history(backend);
+      backend.records = backend.records.filter((r) => r.seq !== 52);
+      backend.onPoll = (n) => {
+        if (n === 2) backend.records = [...backend.records, answerRecord('answered', 52)];
+      };
+      await awaitAnswer(TXID, opts(d));
+      expect(pages(backend)).toEqual(['/messages?since=51', '/messages?since=51']);
+    });
+  });
+
   it('defaults to a 20 second poll', () => {
     expect(grist.POLL_INTERVAL_MS).toBe(20_000);
   });

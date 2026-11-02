@@ -3,7 +3,7 @@
 // the AI is allowed only on a licensed key, so every send and every read goes through a function here that refuses first.
 import type { door } from 'bsv-kit/bsv';
 import { AwaitAbortedError } from './errors.js';
-import { pause, POLL_INTERVAL_MS, readAnswerPage } from './answer.js';
+import { gristStart, pause, POLL_INTERVAL_MS, readAnswerPage } from './answer.js';
 import type { AwaitAnswerOptions, ReadAnswerPageOptions } from './answer.js';
 import { sendGristRecord } from './send.js';
 import type { SendGristParams } from './send.js';
@@ -94,7 +94,7 @@ export function createMill(options: MillOptions): Mill {
       let mill = o.mill;
       gate();
       mill ??= await fetchMill(d);
-      let since = 0;
+      let since = await gristStart(d, txid, o.seq, signal);
       for (;;) {
         const page = await read<A>(txid, { since, mill, signal });
         if (page.answer) return page.answer;

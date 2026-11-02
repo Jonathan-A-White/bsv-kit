@@ -54,7 +54,7 @@ export interface FakePostern {
   mill: string;
   /** Every request so far, in order. */
   seen: Seen[];
-  /** What GET /api/messages lists, by the `since` it is asked for: the records with seq > since. */
+  /** What GET /api/messages lists, by the `since` it is asked for (the records with seq > since) or the `txid` (the records of that transaction). */
   records: FakeRecord[];
   /** Calls of GET /api/messages so far. */
   polls: () => number;
@@ -114,15 +114,21 @@ export function fakePostern(options: FakePosternOptions = {}): FakePostern {
         if (fake.failPost) return json({ error: fake.failPost.error }, fake.failPost.status);
         return json(fake.postResult ?? { txid: `direct:${'a'.repeat(64)}`, seq: 1 }, 201);
       }
+      const listed = (rs: FakeRecord[]) => rs.map((r) => ({
+        seq: r.seq, txid: r.txid, vout: 0, height: 0, signer: r.signer,
+        payload: { v: 1, kind: 'msg', class: r.class, to: r.to, from: r.from, ts: 1, ct: r.ct },
+      }));
+      const head = (): number => Math.max(0, ...fake.records.map((r) => r.seq));
+      if (path.startsWith('/messages?txid=')) {
+        // Postern's ?txid=: just that transaction's records, however much history the key holds.
+        const txid = decodeURIComponent(path.split('=')[1] ?? '');
+        return json({ records: listed(fake.records.filter((r) => r.txid === txid)), next: head(), more: false });
+      }
       if (path.startsWith('/messages?since=')) {
         polls += 1;
         fake.onPoll?.(polls);
         const since = Number(path.split('=')[1]);
-        const records = fake.records.filter((r) => r.seq > since).map((r) => ({
-          seq: r.seq, txid: r.txid, vout: 0, height: 0, signer: r.signer,
-          payload: { v: 1, kind: 'msg', class: r.class, to: r.to, from: r.from, ts: 1, ct: r.ct },
-        }));
-        return json({ records, next: Math.max(0, ...fake.records.map((r) => r.seq)) });
+        return json({ records: listed(fake.records.filter((r) => r.seq > since)), next: head() });
       }
       return json({ error: 'not found' }, 404);
     }) as typeof fetch,

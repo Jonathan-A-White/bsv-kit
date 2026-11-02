@@ -25,9 +25,13 @@ export interface AwaitAnswerOptions {
   signal?: AbortSignal;
   /** The pinned mill key; asked of GET /api/me when absent. */
   mill?: string;
+  /** The grist's own seq (`sendGristRecord` returns it): the wait reads from there. Absent, the grist is looked up by its
+   * txid (GET /api/messages?txid=), and the wait reads from 0 only when the backend does not name it. */
+  seq?: number;
 }
 
 interface RecordRow {
+  txid?: string;
   seq?: number;
   signer?: string;
   payload?: Partial<Envelope>;
@@ -54,14 +58,15 @@ function answerIn<A>(row: RecordRow, key: Uint8Array, mine: string, mill: string
   }
 }
 
-/** One page of GET /api/messages. The door adds a listener to the signal it is given and never removes it, so each
- * page gets a signal of its own, linked to the caller's: a wait of hours does not pile listeners on the caller's. */
-async function page(d: Door, since: number, signal: AbortSignal | undefined): Promise<{ records?: RecordRow[]; next?: number }> {
+/** One call of GET /api/messages (`query` is `since=…` or `txid=…`). The door adds a listener to the signal it is given and
+ * never removes it, so each call gets a signal of its own, linked to the caller's: a wait of hours does not pile listeners
+ * on the caller's. */
+async function page(d: Door, query: string, signal: AbortSignal | undefined): Promise<{ records?: RecordRow[]; next?: number }> {
   const own = new AbortController();
   const stop = (): void => own.abort();
   signal?.addEventListener('abort', stop, { once: true });
   try {
-    const response = await d.fetch(`/messages?since=${since}`, { signal: own.signal });
+    const response = await d.fetch(`/messages?${query}`, { signal: own.signal });
     if (!response.ok) throw new Error(`The backend answered ${response.status} to /api/messages.`);
     return (await response.json()) as { records?: RecordRow[]; next?: number };
   } catch (err) {
@@ -112,7 +117,7 @@ export async function readAnswerPage<A = unknown>(txid: string, options: ReadAns
   if (signal?.aborted) throw new AwaitAbortedError();
   const mill = options.mill ?? (await fetchMill(d));
   const mine = vault.publicKeyHexFromKey(key);
-  const body = await page(d, options.since, signal);
+  const body = await page(d, `since=${options.since}`, signal);
   let next = Math.max(options.since, body.next ?? 0);
   for (const row of body.records ?? []) {
     const answer = answerIn<A>(row, key, mine, mill, txid);
@@ -120,6 +125,20 @@ export async function readAnswerPage<A = unknown>(txid: string, options: ReadAns
     next = Math.max(next, row.seq ?? 0);
   }
   return { answer: null, next };
+}
+
+/**
+ * Where a wait for the answer to `txid` starts reading: the grist's own seq, from GET /api/messages?txid= (the answer is
+ * indexed after the grist, so nothing before it is the answer). Reading from 0 instead brings down and opens every record
+ * of the key's whole history, which on a long one outlasts the app being open (mw-026yqg.5). 0 only when the backend does
+ * not name the grist. `seq` given by the caller (what `sendGristRecord` returned) skips the lookup.
+ */
+export async function gristStart(d: Door, txid: string, seq: number | undefined, signal: AbortSignal | undefined): Promise<number> {
+  if (seq !== undefined) return seq;
+  if (signal?.aborted) throw new AwaitAbortedError();
+  const body = await page(d, `txid=${encodeURIComponent(txid)}`, signal);
+  const places = (body.records ?? []).filter((r) => r.txid === txid && typeof r.seq === 'number').map((r) => r.seq as number);
+  return places.length > 0 ? Math.min(...places) : 0;
 }
 
 /**
@@ -132,7 +151,7 @@ export async function awaitAnswer<A = unknown>(txid: string, options: AwaitAnswe
   const intervalMs = options.intervalMs ?? POLL_INTERVAL_MS;
   if (signal?.aborted) throw new AwaitAbortedError();
   const mill = options.mill ?? (await fetchMill(d));
-  let since = 0;
+  let since = await gristStart(d, txid, options.seq, signal);
   for (;;) {
     const result = await readAnswerPage<A>(txid, { door: d, key: options.key, since, mill, signal });
     if (result.answer) return result.answer;
