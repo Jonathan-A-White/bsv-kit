@@ -82,6 +82,8 @@ Tools used to build and test (not installed by apps):
 - [TypeScript](https://github.com/microsoft/TypeScript): the language and compiler. Licence:
   [Apache-2.0](https://github.com/microsoft/TypeScript/blob/main/LICENSE.txt). No changes. Kind: package.
 - [Vitest](https://vitest.dev): runs the tests. Licence: [MIT](https://github.com/vitest-dev/vitest/blob/main/LICENSE). No changes. Kind: package.
+- [fake-indexeddb](https://github.com/dumbmatter/fakeIndexedDB): an IndexedDB in Node, for the vault's session tests. Licence:
+  [Apache-2.0](https://github.com/dumbmatter/fakeIndexedDB/blob/master/LICENSE). No changes. Kind: package.
 - [ESLint](https://eslint.org): the linter. Licence: [MIT](https://github.com/eslint/eslint/blob/main/LICENSE). No changes. Kind: package.
 - [Vite](https://vite.dev): serves and builds the example page under `examples/`. Licence:
   [MIT](https://github.com/vitejs/vite/blob/main/LICENSE). No changes. Kind: package.

@@ -9,4 +9,6 @@ export type { AesKey, Secret, VaultErrorCode, WrappedVault } from './wrap.js';
 export { DEFAULT_VAULT_KEY, MemoryStorage, loadVault, removeVault, saveVault } from './storage.js';
 export type { Storage } from './storage.js';
 export { SESSION_HOURS, SESSION_MS, createKeySession, memorySessionStore } from './session.js';
+export { defaultSessionStore, indexedDbSessionStore } from './idb-session.js';
+export type { IdbFactory, IndexedDbSessionStoreOptions } from './idb-session.js';
 export type { KeySession, KeySessionOptions, PersistedSession, SessionStore } from './session.js';

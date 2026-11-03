@@ -4,6 +4,10 @@ Newest first. Breaking changes come first in a release, each with its migration 
 
 ## 0.3.0 (Unreleased)
 
+- Changed: `createKeySession()` with no `store` now keeps the unlocked key for the day across relaunches, in IndexedDB
+  (`indexedDbSessionStore`, the key wrapped with a non-extractable device AES key, as Postern's `session.ts` does), and is
+  memory-only only where the browser has no IndexedDB or cannot keep a `CryptoKey`. Migration: an app that must not keep the
+  key past the page passes `store: null` (mw-026yqg.8).
 - New: `bsv-kit/bsv/react`, a React layer over the licence check lifted from Lampas's gate: `LicenceProvider`,
   `useLicence()` (`'licensed'`, `'unlicensed'` or `'checking'`; the last 'held' answer is kept 24 h in `localStorage`, so a
   cold open is not `'checking'` for long) and `useAiAllowed()` (true only when licensed). It is its own entry and `react` an

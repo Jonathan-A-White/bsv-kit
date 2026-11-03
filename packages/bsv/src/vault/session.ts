@@ -2,8 +2,10 @@
 // decision 14, "passkey unlock once a day"): in memory, and, so a relaunch does not ask again,
 // kept wrapped with a non-extractable AES key this device generated. Lifted from Postern's
 // keySession.ts and session.ts. The device key is a CryptoKey that cannot be turned into a string,
-// so its store is a structured port (SessionStore), not the string Storage port. With no store, or
-// a store that cannot keep a CryptoKey, the session is memory-only and a relaunch asks again.
+// so its store is a structured port (SessionStore), not the string Storage port. By default the
+// store is IndexedDB (idb-session.ts) when the browser has it; `store: null` opts out, and with no
+// IndexedDB, or a store that cannot keep a CryptoKey, the session is memory-only and a relaunch asks again.
+import { defaultSessionStore } from './idb-session.js';
 import type { AesKey } from './wrap.js';
 
 export const SESSION_HOURS = 24;
@@ -38,7 +40,8 @@ export function memorySessionStore(): SessionStore {
 }
 
 export interface KeySessionOptions {
-  store?: SessionStore;
+  /** Where the wrapped key is kept across relaunches. Omitted: IndexedDB when the browser has it, else memory only. `null`: memory only, always. */
+  store?: SessionStore | null;
   /** The clock, in milliseconds. Defaults to Date.now. */
   now?: () => number;
 }
@@ -58,7 +61,7 @@ export interface KeySession {
 }
 
 export function createKeySession(options: KeySessionOptions = {}): KeySession {
-  const { store } = options;
+  const store = options.store === undefined ? defaultSessionStore() : options.store;
   const now = options.now ?? Date.now;
   let current: { key: Uint8Array; expiresAt: number } | null = null;
   const listeners = new Set<() => void>();

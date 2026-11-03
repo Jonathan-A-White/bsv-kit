@@ -44,13 +44,26 @@ await vault.saveVault(storage, await vault.wrap(key, { passphrase: 'a long passp
 const wrapped = await vault.loadVault(storage);                 // a later launch
 const unlocked = wrapped ? await vault.unwrap(wrapped, { passphrase: 'a long passphrase' }) : null;
 
-const session = vault.createKeySession();                       // the unlocked key, kept a day
+const session = vault.createKeySession();                       // the unlocked key, kept a day, across relaunches
 if (unlocked) await session.setKey(unlocked);
 
 const d = new door.Door({ baseUrl: 'https://backend.example', key: session.getKey() ?? key });
 const me = await d.me();                                         // GET /api/me, signed
 console.log(publicKeyHex, me);
 ```
+
+### The unlocked key across relaunches
+
+`vault.createKeySession()` keeps the unlocked key for 24 hours from unlocking, and by default **across relaunches**: with no
+`store`, it uses `vault.indexedDbSessionStore()` (database `bsv-kit-session`) when the browser has `indexedDB`, and is
+memory-only when it does not. Call `await session.resume()` on launch to take back today's key. The key is never stored as
+text: it is wrapped with a fresh AES-GCM key this device generated **non-extractable** (IndexedDB keeps a `CryptoKey`
+that no code can read out), and the row holds only that device key, the iv and the ciphertext. Anything that goes wrong
+(a browser that cannot keep a `CryptoKey`, IndexedDB blocked) leaves the session in memory, so a relaunch asks again;
+`setKey` and `lock` never reject.
+
+To opt out (the key must not outlive the page), pass `store: null`: `vault.createKeySession({ store: null })`. To keep it
+elsewhere, pass any `SessionStore` (`save`, `get`, `clear`); `vault.memorySessionStore()` is one for tests.
 
 ## Modules
 
