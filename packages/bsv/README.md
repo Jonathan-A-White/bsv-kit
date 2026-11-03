@@ -7,6 +7,7 @@ dependencies: `@bsv/sdk` and `@scure/bip39`. It imports nothing from grist, so a
 
 - [Install](#install)
 - [A key and a signed call](#a-key-and-a-signed-call)
+  - [The unlocked key across relaunches](#the-unlocked-key-across-relaunches)
 - [Modules](#modules)
 - [The licence in a React app: `bsv-kit/bsv/react`](#the-licence-in-a-react-app-bsv-kitbsvreact)
 

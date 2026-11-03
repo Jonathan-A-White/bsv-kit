@@ -17,6 +17,15 @@ message composer, the read-aloud engine and the speech and microphone test fakes
 [voice-kit](https://github.com/Jonathan-A-White/voice-kit), What's new and the one-time tips to
 [pwa-kit](https://github.com/Jonathan-A-White/pwa-kit). The [CHANGELOG](CHANGELOG.md) says where each went.
 
+<!-- toc -->
+
+- [Install](#install)
+- [Modules](#modules)
+- [Credits](#credits)
+- [Develop](#develop)
+
+<!-- /toc -->
+
 ## Install
 
 From GitHub, by tag (there is no registry). The latest is `v1.0.0`; `prepare` builds the libraries on install. An app
