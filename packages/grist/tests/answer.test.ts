@@ -76,7 +76,12 @@ describe('awaitAnswer', () => {
       answerRecord('answered', 5, { ct: fixture.grist.envelope.ct }),
       answerRecord('answered', 6, { ct: 'not base64 at all!' }),
     ];
-    const answer = await awaitAnswer('direct:' + 'f'.repeat(64), opts(d, { signal: AbortSignal.timeout(60) })).catch((e: unknown) => e);
+    // the test ends the wait itself on the second poll, so the host's speed does not decide how many polls there are
+    const stop = new AbortController();
+    backend.onPoll = (n) => {
+      if (n === 2) stop.abort();
+    };
+    const answer = await awaitAnswer('direct:' + 'f'.repeat(64), opts(d, { signal: stop.signal })).catch((e: unknown) => e);
     // none of them answers that txid: it keeps waiting until the signal stops it
     expect((answer as Error).name).toBe('AbortError');
     expect(backend.polls()).toBeGreaterThan(1);

@@ -236,7 +236,8 @@ describe('sendGrist: attachments (audio, names)', () => {
     const ok = setup();
     await sendGrist({ door: ok.d, key: PHONE_KEY, app: 'spellforge', kind: 'tutor-turn', v: '1', input: INPUT, attachments: [audio(8 * MIB)] });
     expect(ok.backend.seen.filter((s) => s.path === '/blobs')).toHaveLength(1);
-  });
+    // sealing 8 MiB takes seconds on a busy host
+  }, 30_000);
 
   it('caps all the audio of a grist together at 8 MiB', async () => {
     const { backend, d } = setup();
