@@ -4,6 +4,9 @@ Newest first. Breaking changes come first in a release, each with its migration 
 
 ## 0.3.0 (Unreleased)
 
+- Fixed: a `WhatsOnChainReader` request whose answer has not begun within 30 s is aborted and rejects with a `ChainError`
+  ("WhatsOnChain did not answer within 30 seconds."), with no second try, so a licence check no longer waits for ever on a
+  silent WhatsOnChain. A slow body is not cut off (mw-mr4xgrw.165).
 - Changed: `createKeySession()` with no `store` now keeps the unlocked key for the day across relaunches, in IndexedDB
   (`indexedDbSessionStore`, the key wrapped with a non-extractable device AES key, as Postern's `session.ts` does), and is
   memory-only only where the browser has no IndexedDB or cannot keep a `CryptoKey`. Migration: an app that must not keep the

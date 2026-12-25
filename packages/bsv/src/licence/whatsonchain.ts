@@ -1,10 +1,14 @@
 // The real ChainReader: WhatsOnChain's REST API. Lifted from spell-forge-bsv's WhatsOnChainProvider
 // (the read methods), with fetch, the base URL and the delay as inputs; the URLs, the pacing and the
 // retries are its own (tests/fixtures/postern-licence.json is what it did).
+import { headersWithin } from '../door/timeout.js';
 import type { AddressHistoryEntry, ChainReader } from './reader.js';
 
 /** Postern's chainConfig.providerBaseUrl: the testnet. */
 export const WOC_TESTNET_URL = 'https://api.whatsonchain.com/v1/bsv/test';
+
+/** How long a request may go with no answer begun (no headers) before it is aborted. */
+export const WOC_ANSWER_TIMEOUT_MS = 30_000;
 
 const MAX_ATTEMPTS = 3;
 const INITIAL_RETRY_DELAY_MS = 500;
@@ -178,9 +182,12 @@ export class WhatsOnChainReader implements ChainReader {
     let retryDelayMs = INITIAL_RETRY_DELAY_MS;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       let response: Response;
+      const unanswered = new ChainError(`WhatsOnChain did not answer within ${WOC_ANSWER_TIMEOUT_MS / 1000} seconds.`);
       try {
-        response = await this.fetchImpl(url, init);
+        response = await headersWithin(this.fetchImpl, url, init, WOC_ANSWER_TIMEOUT_MS, () => unanswered);
       } catch (error) {
+        // Silence is not tried again: the caller has waited long enough.
+        if (error === unanswered) throw error;
         // A rejected fetch cannot be told from a 429 here (see MIN_REQUEST_SPACING_MS): retry it the same way.
         if (attempt === MAX_ATTEMPTS) {
           throw new ChainError('Could not reach WhatsOnChain after 3 tries (offline, or rate-limited: its 429 reply carries no CORS header)', { cause: error });

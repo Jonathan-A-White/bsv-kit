@@ -4,12 +4,12 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { licence } from '../src/index.js';
 import type { ChainReader } from '../src/licence/index.js';
 import { ADDRESS, PUBLIC_KEY_HEX, mintTxHex } from './support/records.js';
 
-const { WhatsOnChainReader, findLicence, WOC_TESTNET_URL } = licence;
+const { WhatsOnChainReader, ChainError, findLicence, licenceStatus, WOC_TESTNET_URL } = licence;
 
 interface Scenario {
   name: string;
@@ -225,5 +225,109 @@ describe('WhatsOnChainReader bulk transaction reads', () => {
     const reader = new WhatsOnChainReader({ baseUrl: BASE, fetch: fetchFn, delay: async () => {} });
     await expect(findLicence(PUBLIC_KEY_HEX, 'postern', { reader })).rejects.toThrow('WhatsOnChain said 418');
     expect(requests.slice(2)).toEqual(['POST /txs/hex']);
+  });
+});
+
+describe('WhatsOnChainReader time limit', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const TXID = 'c'.repeat(64);
+
+  /** A WhatsOnChain that never answers: the fetch rejects only when its signal aborts, as a real one does. */
+  function silentFetch() {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const fetchFn = ((_input: string | URL, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('This operation was aborted', 'AbortError')));
+      });
+    }) as typeof fetch;
+    return { fetchFn, signals };
+  }
+
+  /** How `work` has ended so far: nothing while it is still waiting. */
+  function watch(work: Promise<unknown>) {
+    const seen: { value?: unknown; error?: unknown } = {};
+    work.then(
+      (value) => (seen.value = value),
+      (error: unknown) => (seen.error = error),
+    );
+    return seen;
+  }
+
+  const reads: [string, (reader: InstanceType<typeof WhatsOnChainReader>) => Promise<unknown>][] = [
+    ['getAddressHistory', (reader) => reader.getAddressHistory('addr1')],
+    ['getUnconfirmedAddressHistory', (reader) => reader.getUnconfirmedAddressHistory('addr1')],
+    ['getTransactionHex', (reader) => reader.getTransactionHex(TXID)],
+    ['getTransactionHexes', (reader) => reader.getTransactionHexes([TXID])],
+  ];
+
+  it.each(reads)('%s gives up after 30 s with no answer, aborting the fetch and not asking again', async (_name, read) => {
+    const { fetchFn, signals } = silentFetch();
+    const seen = watch(read(new WhatsOnChainReader({ fetch: fetchFn, delay: async () => {} })));
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(seen).toEqual({});
+    expect(signals[0]?.aborted ?? false).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seen.error).toBeInstanceOf(ChainError);
+    expect((seen.error as Error).message).toBe('WhatsOnChain did not answer within 30 seconds.');
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  it('holds the default fetch to the same limit', async () => {
+    const { fetchFn, signals } = silentFetch();
+    vi.stubGlobal('fetch', fetchFn);
+    const seen = watch(new WhatsOnChainReader({ delay: async () => {} }).getTransactionHex(TXID));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(seen.error).toBeInstanceOf(ChainError);
+    expect(signals).toHaveLength(1);
+  });
+
+  it("still aborts on a caller's own signal", async () => {
+    const { fetchFn, signals } = silentFetch();
+    const reader = new WhatsOnChainReader({ fetch: fetchFn, delay: async () => {} });
+    const caller = new AbortController();
+    const request = (reader as unknown as { request(path: string, init?: RequestInit): Promise<Response> }).request.bind(reader);
+    watch(request('/txs/hex', { signal: caller.signal }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals[0]?.aborted).toBe(false);
+    caller.abort();
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  it('does not cut off a body that arrives 120 s after its headers', async () => {
+    const fetchFn = (async (_input: string | URL, init?: RequestInit) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const late = setTimeout(() => {
+            controller.enqueue(new TextEncoder().encode('00ff\n'));
+            controller.close();
+          }, 120_000);
+          init?.signal?.addEventListener('abort', () => {
+            clearTimeout(late);
+            controller.error(new DOMException('This operation was aborted', 'AbortError'));
+          });
+        },
+      });
+      return new Response(body, { status: 200 });
+    }) as typeof fetch;
+    const seen = watch(new WhatsOnChainReader({ fetch: fetchFn, delay: async () => {} }).getTransactionHex(TXID));
+    await vi.advanceTimersByTimeAsync(120_000);
+    await vi.waitFor(() => expect(seen).toEqual({ value: '00ff' }));
+  });
+
+  it('makes a licence check reject, not wait for ever, when WhatsOnChain never answers', async () => {
+    const reader = new WhatsOnChainReader({ fetch: silentFetch().fetchFn, delay: async () => {} });
+    const seen = watch(licenceStatus(PUBLIC_KEY_HEX, 'postern', { reader }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(seen.error).toBeInstanceOf(ChainError);
+    expect((seen.error as Error).message).toContain('WhatsOnChain did not answer');
   });
 });
