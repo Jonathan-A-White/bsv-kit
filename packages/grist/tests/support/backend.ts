@@ -18,3 +18,14 @@ export const fakeBackend = (): FakeBackend =>
 
 /** The bytes of a hex string as a number array, the way the SDK reads them. */
 export const bytesOf = (hex: string): number[] => Utils.toArray(hex, 'hex');
+
+/** A response whose headers have arrived and whose body never does; like a real fetch's, the body errors when the request is aborted. */
+export const stalledBody = (init: RequestInit | undefined): Response =>
+  new Response(
+    new ReadableStream({
+      start(c) {
+        init?.signal?.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError')), { once: true });
+      },
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  );

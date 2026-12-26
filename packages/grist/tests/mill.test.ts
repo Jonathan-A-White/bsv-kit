@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { door } from 'bsv-kit/bsv';
 import { grist } from '../src/index.js';
-import { BASE, MILL, PHONE_KEY, fakeBackend } from './support/backend.js';
+import { fetchMill } from '../src/mill.js';
+import { BASE, MILL, PHONE_KEY, fakeBackend, stalledBody } from './support/backend.js';
 
 const INPUT = { schemaVersion: '1.1', requestType: 'sweep' };
 const SEND = { app: 'cairn', kind: 'sweep', v: '1.1', input: INPUT };
@@ -102,5 +103,27 @@ describe('createMill: wait starts from the grist (mw-026yqg.5)', () => {
     backend.reply({ re: sent.txid, status: 'answered', answer: { ok: 1 }, grind: { app: 'cairn', kind: 'sweep', v: '1.1' } });
     await mill.wait(sent.txid, { mill: sent.mill, intervalMs: 1, seq: 0 });
     expect(backend.seen.some((s) => s.path.startsWith('/messages?txid='))).toBe(false);
+  });
+});
+
+describe('fetchMill: a /me body that never finishes (mw-k8ndoj1)', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('is an ApiTimeoutError after the limit, with nothing sent', async () => {
+    vi.useFakeTimers();
+    const backend = fakeBackend();
+    const fetchImpl = ((input: string | URL, init?: RequestInit) =>
+      String(input).endsWith('/api/me') ? Promise.resolve(stalledBody(init)) : backend.fetch(input, init)) as typeof fetch;
+    const d = new door.Door({ baseUrl: BASE, key: PHONE_KEY, fetch: fetchImpl });
+    let outcome: unknown = 'pending';
+    void fetchMill(d).then(
+      (v) => (outcome = v),
+      (e: unknown) => (outcome = e),
+    );
+    await vi.advanceTimersByTimeAsync(door.API_TIMEOUT_MS - 1);
+    expect(outcome).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toBeInstanceOf(door.ApiTimeoutError);
+    expect((outcome as InstanceType<typeof door.ApiTimeoutError>).sent).toBe(false);
   });
 });

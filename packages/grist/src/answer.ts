@@ -2,8 +2,7 @@
 // section 19, "Waiting": every 20 seconds while any grist is unanswered). An answer counts only when it is a
 // grist record from the mill to this key, signed (when the backend says who) by the mill, sealed by the mill, and
 // whose re is the grist's txid. Lifted in spirit from millwright's gristsend.go (answerIn).
-import { vault } from 'bsv-kit/bsv';
-import type { door } from 'bsv-kit/bsv';
+import { door, vault } from 'bsv-kit/bsv';
 import { AwaitAbortedError } from './errors.js';
 import { fetchMill } from './mill.js';
 import { openCt, sealerOf } from './seal.js';
@@ -68,7 +67,9 @@ async function page(d: Door, query: string, signal: AbortSignal | undefined): Pr
   try {
     const response = await d.fetch(`/messages?${query}`, { signal: own.signal });
     if (!response.ok) throw new Error(`The backend answered ${response.status} to /api/messages.`);
-    return (await response.json()) as { records?: RecordRow[]; next?: number };
+    // The door's limit stops at the headers: a body that stalls ends the same way, and its request is aborted.
+    const body = await door.withTimeout(response.json(), false, door.API_TIMEOUT_MS, stop);
+    return body as { records?: RecordRow[]; next?: number };
   } catch (err) {
     if (signal?.aborted) throw new AwaitAbortedError();
     throw err;

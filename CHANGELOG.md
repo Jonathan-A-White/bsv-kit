@@ -9,6 +9,9 @@ Each library keeps its own changelog; this one records the repo's releases (the 
 
 ## Unreleased
 
+- Fixed: a server that begins an answer and never finishes it no longer leaves the door or grist waiting for ever; after
+  30 s it is an `ApiTimeoutError`; see [the bsv changelog](packages/bsv/CHANGELOG.md) and
+  [the grist changelog](packages/grist/CHANGELOG.md) (mw-k8ndoj1).
 - Fixed: the licence check's reads of WhatsOnChain give up after 30 s with no answer instead of waiting for ever; see
   [the bsv changelog](packages/bsv/CHANGELOG.md) (mw-mr4xgrw.165).
 - New: grist 0.3.0 takes a `text/csv` file (up to 200 KiB) for a grist that forwards to the Mayor, and exports the one list

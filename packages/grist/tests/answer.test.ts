@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { door } from 'bsv-kit/bsv';
 import { grist } from '../src/index.js';
-import { BASE, MILL, PHONE, PHONE_KEY, fakeBackend, type FakeBackend, type FakeRecord } from './support/backend.js';
+import { BASE, MILL, PHONE, PHONE_KEY, fakeBackend, stalledBody, type FakeBackend, type FakeRecord } from './support/backend.js';
 import fixture from './fixtures/postern-grist.json' with { type: 'json' };
 
 const { awaitAnswer, decryptAnswer } = grist;
@@ -262,5 +262,58 @@ describe('readAnswerPage', () => {
     backend.records = [answerRecord('answered', 1, { ct })];
     const { answer } = await page(d, 0);
     expect(answer?.reading_result).toEqual({ score: 0.9 });
+  });
+});
+
+describe('a /messages page whose body never finishes (mw-k8ndoj1)', () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A door on the fake Postern whose pages matching `route` send headers (or nothing at all) and no body. */
+  const stalling = (route: string, headers = true) => {
+    const backend = fakeBackend();
+    const signals: AbortSignal[] = [];
+    const fetchImpl = ((input: string | URL, init?: RequestInit) => {
+      if (!String(input).includes(route)) return backend.fetch(input, init);
+      signals.push(init!.signal!);
+      return headers ? Promise.resolve(stalledBody(init)) : new Promise<Response>(() => {});
+    }) as typeof fetch;
+    return { d: new door.Door({ baseUrl: BASE, key: PHONE_KEY, fetch: fetchImpl }), signals };
+  };
+  /** Runs `work` under the fake clock until `ms` have passed: 'pending', its value, or its error. */
+  const after = async (work: Promise<unknown>, ms: number): Promise<() => unknown> => {
+    let outcome: unknown = 'pending';
+    void work.then(
+      (v) => (outcome = v),
+      (e: unknown) => (outcome = e),
+    );
+    await vi.advanceTimersByTimeAsync(ms);
+    return () => outcome;
+  };
+
+  for (const [what, route, seq] of [['a page of the wait', '/messages?since=', 0], ['the lookup of the grist', '/messages?txid=', undefined]] as const) {
+    it(`ends ${what} as a page with no headers does, and aborts its request`, async () => {
+      vi.useFakeTimers();
+      for (const headers of [false, true]) {
+        const { d, signals } = stalling(route, headers);
+        const outcome = await after(awaitAnswer(TXID, opts(d, { seq })), door.API_TIMEOUT_MS - 1);
+        expect(outcome()).toBe('pending');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(outcome()).toBeInstanceOf(door.ApiTimeoutError);
+        expect((outcome() as InstanceType<typeof door.ApiTimeoutError>).sent).toBe(false);
+        expect(signals.map((s) => s.aborted)).toEqual([true]);
+      }
+    });
+  }
+
+  it("the caller's own abort during a stalled body is still an AwaitAbortedError", async () => {
+    vi.useFakeTimers();
+    const { d, signals } = stalling('/messages?since=');
+    const controller = new AbortController();
+    const outcome = await after(awaitAnswer(TXID, opts(d, { seq: 0, signal: controller.signal })), 1_000);
+    expect(outcome()).toBe('pending');
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome()).toBeInstanceOf(grist.AwaitAbortedError);
+    expect(signals.map((s) => s.aborted)).toEqual([true]);
   });
 });

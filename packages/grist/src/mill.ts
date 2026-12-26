@@ -1,7 +1,7 @@
 // The mill key comes from GET /api/me (docs/protocol.md section 19: an app pins it, trust on first use).
 // createMill is the one gated client of the mill an app imports for grist: whatever is sent to the mill is the AI, and
 // the AI is allowed only on a licensed key, so every send and every read goes through a function here that refuses first.
-import type { door } from 'bsv-kit/bsv';
+import { door } from 'bsv-kit/bsv';
 import { AwaitAbortedError } from './errors.js';
 import { gristStart, pause, POLL_INTERVAL_MS, readAnswerPage } from './answer.js';
 import type { AwaitAnswerOptions, ReadAnswerPageOptions } from './answer.js';
@@ -15,7 +15,7 @@ type Door = InstanceType<typeof door.Door>;
 export async function fetchMill(d: Door): Promise<string> {
   const response = await d.fetch('/me');
   if (!response.ok) throw new Error(`The backend answered ${response.status} to /api/me.`);
-  const body = (await response.json()) as { mill?: unknown };
+  const body = (await door.withTimeout(response.json(), false)) as { mill?: unknown };
   const mill = typeof body.mill === 'string' ? body.mill.trim() : '';
   if (!mill) throw new Error('The backend names no mill key (POSTERN_MILL_KEY), so there is nowhere to send a grist.');
   return mill;

@@ -2,6 +2,11 @@
 
 Newest first. Breaking changes come first in a release, each with its migration in one sentence.
 
+## Unreleased
+
+- Fixed: the mill key lookup and a `/messages` page whose JSON body never finishes end after 30 s in an `ApiTimeoutError`
+  instead of waiting for ever; a stalled page's request is aborted (mw-k8ndoj1).
+
 ## 0.5.0 (2026-11-02)
 
 - Fixed: `awaitAnswer` and `mill.wait` no longer read the key's whole history from `since=0`. They look the grist up by its
