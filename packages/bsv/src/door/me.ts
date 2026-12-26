@@ -4,7 +4,7 @@
 // "legacy".
 import type { Door } from './door.js';
 import { LICENCE_REQUIRED, NoLicenceError, RefusedError } from './errors.js';
-import { withTimeout } from './timeout.js';
+import { API_TIMEOUT_MS, requestController, withTimeout } from './timeout.js';
 
 export type Feature = 'direct' | 'events' | 'view' | 'beads' | 'me';
 
@@ -35,16 +35,17 @@ function readCollection(raw: unknown): MeCollection[] {
 /** GET /api/me. Resolves LEGACY for a backend that predates it (404/405), and throws
  * NoLicenceError for a 401 that says no licence is held. */
 export async function fetchMe(door: Door): Promise<Me> {
+  const own = requestController();
   let response: Response;
   try {
-    response = await door.fetch('/me');
+    response = await door.fetch('/me', { signal: own.signal });
   } catch (err) {
     if (err instanceof RefusedError && err.message === LICENCE_REQUIRED) throw new NoLicenceError();
     throw err;
   }
   if (response.status === 404 || response.status === 405) return LEGACY;
   if (!response.ok) throw new Error(`The backend answered ${response.status} to /api/me.`);
-  const body = (await withTimeout(response.json(), false)) as Partial<Me>;
+  const body = (await withTimeout(response.json(), false, API_TIMEOUT_MS, () => own.abort())) as Partial<Me>;
   return {
     pubkey: typeof body.pubkey === 'string' ? body.pubkey : '',
     mayor: typeof body.mayor === 'string' ? body.mayor : '',

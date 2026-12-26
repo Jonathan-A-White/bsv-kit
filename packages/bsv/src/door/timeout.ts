@@ -25,6 +25,16 @@ export function withTimeout<T>(work: Promise<T>, sent: boolean, ms = API_TIMEOUT
   return within(work, ms, () => new ApiTimeoutError(sent), onTimeout);
 }
 
+/** A controller of one request's own, aborted too when the caller's signal is. */
+export function requestController(caller?: AbortSignal | null): AbortController {
+  const controller = new AbortController();
+  if (caller) {
+    if (caller.aborted) controller.abort(caller.reason);
+    else caller.addEventListener('abort', () => controller.abort(caller.reason), { once: true });
+  }
+  return controller;
+}
+
 /** One fetch that is aborted, and rejected with what `expired` makes, if no
  * response arrives within `ms`. A caller's own signal still aborts it. The timer
  * stops when the response's headers arrive, so a slow or long-lived body is not cut. */
@@ -35,12 +45,7 @@ export function headersWithin(
   ms: number,
   expired: () => Error,
 ): Promise<Response> {
-  const controller = new AbortController();
-  const caller = init?.signal;
-  if (caller) {
-    if (caller.aborted) controller.abort(caller.reason);
-    else caller.addEventListener('abort', () => controller.abort(caller.reason), { once: true });
-  }
+  const controller = requestController(init?.signal);
   const work = Promise.resolve(fetchImpl(url, { ...init, signal: controller.signal }));
   return within(work, ms, expired, () => controller.abort());
 }

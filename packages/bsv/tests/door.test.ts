@@ -472,3 +472,74 @@ describe('the time limit covers a JSON body that never finishes (mw-k8ndoj1)', (
     expect(await response.text()).toBe('late');
   });
 });
+
+describe('a body given up on aborts its request (mw-g8zpoe7)', () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A signed door whose requests matching `stallOn` answer `status` with headers and no body; `signals` are theirs. */
+  function stallingDoor(stallOn: (url: string) => boolean, status = 200) {
+    const signals: (AbortSignal | undefined)[] = [];
+    const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (!stallOn(String(url))) return challenge();
+      signals.push(init?.signal ?? undefined);
+      return stalled(init, status);
+    };
+    return { d: new Door({ baseUrl: BASE, key: KEY, fetch: asFetch(fetchImpl), timeoutMs: 1_000 }), signals };
+  }
+  async function outcomeAfter(work: Promise<unknown>, ms: number): Promise<() => unknown> {
+    let outcome: unknown = 'pending';
+    void work.then(
+      (v) => (outcome = v),
+      (e: unknown) => (outcome = e),
+    );
+    await vi.advanceTimersByTimeAsync(ms);
+    return () => outcome;
+  }
+  const aborted = (signals: (AbortSignal | undefined)[]) => signals.map((s) => s?.aborted);
+
+  for (const [what, stallOn, status, limit] of [
+    ['a challenge', isChallenge, 200, 1_000],
+    ['a 401', (url: string) => !isChallenge(url), 401, 1_000],
+    ['me()', (url: string) => !isChallenge(url), 200, API_TIMEOUT_MS],
+  ] as const) {
+    it(`${what} whose body stalls is an ApiTimeoutError, and its request is aborted`, async () => {
+      vi.useFakeTimers();
+      const { d, signals } = stallingDoor(stallOn, status);
+      const outcome = await outcomeAfter(what === 'me()' ? d.me() : d.fetch('/a'), limit - 1);
+      expect(outcome()).toBe('pending');
+      expect(aborted(signals)).toEqual([false]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(outcome()).toBeInstanceOf(ApiTimeoutError);
+      expect((outcome() as InstanceType<typeof ApiTimeoutError>).sent).toBe(false);
+      expect(aborted(signals)).toEqual([true]);
+    });
+  }
+
+  // As before this story: the abort ends the read, so the 401 names no reason. The caller's abort still reaches the request.
+  it("the caller's own abort during a stalled 401 body gives what it gave before, and aborts the request", async () => {
+    vi.useFakeTimers();
+    const { d, signals } = stallingDoor((url) => !isChallenge(url), 401);
+    const caller = new AbortController();
+    const outcome = await outcomeAfter(d.fetch('/a', { signal: caller.signal }), 500);
+    expect(outcome()).toBe('pending');
+    caller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome()).toBeInstanceOf(RefusedError);
+    expect((outcome() as Error).message).toBe(door.LICENCE_REQUIRED);
+    expect(aborted(signals)).toEqual([true]);
+  });
+
+  it("a streamed response of a signed door is not aborted after the limit, and the caller's own signal still aborts it", async () => {
+    vi.useFakeTimers();
+    const { d, signals } = stallingDoor((url) => !isChallenge(url));
+    const caller = new AbortController();
+    const response = await d.fetch('/events', { signal: caller.signal });
+    const text = await outcomeAfter(response.text(), 60_000);
+    expect(text()).toBe('pending');
+    expect(aborted(signals)).toEqual([false]);
+    caller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect((text() as Error).name).toBe('AbortError');
+    expect(aborted(signals)).toEqual([true]);
+  });
+});

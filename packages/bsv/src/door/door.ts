@@ -14,7 +14,7 @@ import { Hash, PrivateKey, Utils } from '@bsv/sdk';
 import { ApiTimeoutError, BackendUnreachableError, LICENCE_REQUIRED, RefusedError } from './errors.js';
 import { fetchMe } from './me.js';
 import type { Me } from './me.js';
-import { API_TIMEOUT_MS, fetchWithin, withTimeout } from './timeout.js';
+import { API_TIMEOUT_MS, fetchWithin, requestController, withTimeout } from './timeout.js';
 
 /** What the backend's GET /api/challenge issues: plain hex. */
 export const NONCE_SHAPE = /^[0-9a-f]{32,128}$/;
@@ -60,10 +60,11 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 /** The "reason" a backend 401 names, or undefined from an older backend. A body that does not arrive within `ms` is an
- * ApiTimeoutError with nothing sent (a 401 is refused before the backend acts), never read as "no reason". */
-async function refusalReason(response: Response, ms: number): Promise<string | undefined> {
+ * ApiTimeoutError with nothing sent (a 401 is refused before the backend acts), never read as "no reason", and its
+ * `request` is aborted. */
+async function refusalReason(response: Response, request: AbortController, ms: number): Promise<string | undefined> {
   try {
-    const body = (await withTimeout(response.clone().json(), false, ms)) as { reason?: unknown };
+    const body = (await withTimeout(response.clone().json(), false, ms, () => request.abort())) as { reason?: unknown };
     return typeof body.reason === 'string' ? body.reason : undefined;
   } catch (err) {
     if (err instanceof ApiTimeoutError) throw err;
@@ -96,11 +97,12 @@ export class Door {
   }
 
   private async signedAuthorizationHeader(privateKey: PrivateKey, request: { method: string; target: string; body: Uint8Array }): Promise<string> {
-    const challengeResponse = await fetchWithin(this.fetchImpl, `${this.base}/challenge`, undefined, false, this.timeoutMs);
+    const challenge = requestController();
+    const challengeResponse = await fetchWithin(this.fetchImpl, `${this.base}/challenge`, { signal: challenge.signal }, false, this.timeoutMs);
     if (!challengeResponse.ok) {
       throw new BackendUnreachableError(`The backend could not be reached for a sign-in code (it answered ${challengeResponse.status}). Try again in a moment.`);
     }
-    const { nonce } = (await withTimeout(challengeResponse.json(), false, this.timeoutMs)) as { nonce: unknown };
+    const { nonce } = (await withTimeout(challengeResponse.json(), false, this.timeoutMs, () => challenge.abort())) as { nonce: unknown };
     // The same key signs a hands step's approval. A backend that could get anything signed as a
     // "nonce" could get an approval signed without asking, so only a plain hex nonce, which is
     // what the backend issues, is ever signed, and only inside the postern-v2 message.
@@ -124,18 +126,21 @@ export class Door {
     const url = `${this.base}${path}`;
     const request = privateKey ? { method, target: requestTarget(url), body: bodyBytes(init?.body) } : undefined;
 
-    const attempt = async (): Promise<Response> => {
+    // Each try has a controller of its own, so that the door can abort a 401 whose body it gives up on. A response
+    // that is returned is never aborted from here.
+    const attempt = async (): Promise<{ response: Response; own: AbortController }> => {
       const headers = new Headers(init?.headers);
       if (privateKey && request) headers.set('Authorization', await this.signedAuthorizationHeader(privateKey, request));
-      return fetchWithin(this.fetchImpl, url, { ...init, headers }, sent, this.timeoutMs);
+      const own = requestController(init?.signal);
+      return { response: await fetchWithin(this.fetchImpl, url, { ...init, headers, signal: own.signal }, sent, this.timeoutMs), own };
     };
 
-    let response = await attempt();
+    let { response, own } = await attempt();
     if (response.status === 401) {
-      let reason = await refusalReason(response, this.timeoutMs);
+      let reason = await refusalReason(response, own, this.timeoutMs);
       if (privateKey && reason === 'nonce') {
-        response = await attempt();
-        reason = response.status === 401 ? await refusalReason(response, this.timeoutMs) : undefined;
+        ({ response, own } = await attempt());
+        reason = response.status === 401 ? await refusalReason(response, own, this.timeoutMs) : undefined;
       }
       if (response.status === 401) throw refusalError(reason, privateKey !== undefined);
     }

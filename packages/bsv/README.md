@@ -83,8 +83,9 @@ refusal is retried once. Failures are typed: `ApiTimeoutError`, `BackendUnreacha
 `RefusedError` (`isPermanentRefusal`), and `NoLicenceError` from `me()`. `baseUrl`, `key` and
 `fetch` (and `timeoutMs`) are inputs; nothing reads the page or the browser.
 A request unanswered for `timeoutMs` (30 s) is an `ApiTimeoutError`, and so is a JSON body the door reads itself (a
-challenge, a 401, `me()`, whose limit is 30 s) that does not finish. The body of a response `fetch` returns is the
-caller's to read and is not cut off; put `door.withTimeout` round it if it should be.
+challenge, a 401, `me()`, whose limit is 30 s) that does not finish; the door aborts that request. The body of a
+response `fetch` returns is the caller's to read and is not cut off; put `door.withTimeout` round it if it should be
+(to free the connection too, give `fetch` a signal and abort it from `withTimeout`'s fourth argument).
 
 ```ts
 const held = await licence.hasLicence(publicKeyHex, 'postern');           // a mint, no later transfer
