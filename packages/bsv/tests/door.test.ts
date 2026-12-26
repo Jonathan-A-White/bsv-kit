@@ -560,3 +560,36 @@ describe('a body given up on aborts its request (mw-g8zpoe7)', () => {
     expect(aborted(signals)).toEqual([true]);
   });
 });
+
+describe('a failing status whose body is never read aborts its request (mw-dav23jp)', () => {
+  /** A signed door whose requests matching `failOn` answer `status` with headers and no body; `signals` are theirs. */
+  function failingDoor(failOn: (url: string) => boolean, status: number) {
+    const signals: (AbortSignal | undefined)[] = [];
+    const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (!failOn(String(url))) return challenge();
+      signals.push(init?.signal ?? undefined);
+      return stalled(init, status);
+    };
+    return { d: new Door({ baseUrl: BASE, key: KEY, fetch: asFetch(fetchImpl) }), signals };
+  }
+
+  it('a challenge that answers 500 is a BackendUnreachableError, and its request is aborted', async () => {
+    const { d, signals } = failingDoor(isChallenge, 500);
+    await expect(d.fetch('/a')).rejects.toThrow(BackendUnreachableError);
+    expect(signals.map((s) => s?.aborted)).toEqual([true]);
+  });
+
+  it('me(): a /me that answers 500 throws, and its request is aborted', async () => {
+    const { d, signals } = failingDoor((url) => !isChallenge(url), 500);
+    await expect(d.me()).rejects.toThrow('500');
+    expect(signals.map((s) => s?.aborted)).toEqual([true]);
+  });
+
+  for (const status of [404, 405]) {
+    it(`me(): a /me that answers ${status} is LEGACY, and its request is aborted`, async () => {
+      const { d, signals } = failingDoor((url) => !isChallenge(url), status);
+      await expect(d.me()).resolves.toEqual(LEGACY);
+      expect(signals.map((s) => s?.aborted)).toEqual([true]);
+    });
+  }
+});

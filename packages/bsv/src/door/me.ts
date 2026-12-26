@@ -43,6 +43,8 @@ export async function fetchMe(door: Door): Promise<Me> {
     if (err instanceof RefusedError && err.message === LICENCE_REQUIRED) throw new NoLicenceError();
     throw err;
   }
+  // A body that is never read keeps its connection open until its request is aborted.
+  if (!response.ok) own.abort();
   if (response.status === 404 || response.status === 405) return LEGACY;
   if (!response.ok) throw new Error(`The backend answered ${response.status} to /api/me.`);
   const body = (await withTimeout(response.json(), false, API_TIMEOUT_MS, () => own.abort())) as Partial<Me>;

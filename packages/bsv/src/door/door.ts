@@ -100,6 +100,7 @@ export class Door {
     const challenge = requestController();
     const challengeResponse = await fetchWithin(this.fetchImpl, `${this.base}/challenge`, { signal: challenge.signal }, false, this.timeoutMs);
     if (!challengeResponse.ok) {
+      challenge.abort(); // its body is never read, and left open it keeps a connection
       throw new BackendUnreachableError(`The backend could not be reached for a sign-in code (it answered ${challengeResponse.status}). Try again in a moment.`);
     }
     const { nonce } = (await withTimeout(challengeResponse.json(), false, this.timeoutMs, () => challenge.abort())) as { nonce: unknown };

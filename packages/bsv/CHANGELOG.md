@@ -4,6 +4,8 @@ Newest first. Breaking changes come first in a release, each with its migration 
 
 ## 0.3.0 (Unreleased)
 
+- Fixed: when a challenge or `me()` answers with a failing status (or `me()` with 404 or 405), the door aborts that
+  request, so its unread body does not keep the connection open (mw-dav23jp).
 - Fixed: your own abort while the door reads a 401's body rejects `door.fetch` with the `AbortError`, no longer with
   "Licence required" (mw-uazuuob).
 - Fixed: when the door gives up on a body (a challenge, a 401, `me()`), it aborts that request, so the connection is not
