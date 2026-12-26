@@ -9,6 +9,8 @@ Each library keeps its own changelog; this one records the repo's releases (the 
 
 ## Unreleased
 
+- Fixed: the door and grist close the connection of an answer with a failing status that they never read; see
+  [the bsv changelog](packages/bsv/CHANGELOG.md) and [the grist changelog](packages/grist/CHANGELOG.md) (mw-dav23jp).
 - Fixed: a send the server refuses with an answer that never finishes is now refused after 30 s instead of waiting for
   ever, and the door and grist close the connection of any answer they give up on; see
   [the bsv changelog](packages/bsv/CHANGELOG.md) and [the grist changelog](packages/grist/CHANGELOG.md) (mw-g8zpoe7).

@@ -317,3 +317,20 @@ describe('a /messages page whose body never finishes (mw-k8ndoj1)', () => {
     expect(signals.map((s) => s.aborted)).toEqual([true]);
   });
 });
+
+describe('a /messages page that fails (mw-dav23jp)', () => {
+  for (const [what, route, seq] of [['a page of the wait', '/messages?since=', 0], ['the lookup of the grist', '/messages?txid=', undefined]] as const) {
+    it(`${what} throws with the status and aborts the request whose body it never reads`, async () => {
+      const backend = fakeBackend();
+      const signals: AbortSignal[] = [];
+      const fetchImpl = ((input: string | URL, init?: RequestInit) => {
+        if (!String(input).includes(route)) return backend.fetch(input, init);
+        signals.push(init!.signal!);
+        return Promise.resolve(stalledBody(init, 500));
+      }) as typeof fetch;
+      const d = new door.Door({ baseUrl: BASE, key: PHONE_KEY, fetch: fetchImpl });
+      await expect(awaitAnswer(TXID, opts(d, { seq }))).rejects.toThrow('500 to /api/messages');
+      expect(signals.map((s) => s.aborted)).toEqual([true]);
+    });
+  }
+});

@@ -66,7 +66,10 @@ async function page(d: Door, query: string, signal: AbortSignal | undefined): Pr
   signal?.addEventListener('abort', stop, { once: true });
   try {
     const response = await d.fetch(`/messages?${query}`, { signal: own.signal });
-    if (!response.ok) throw new Error(`The backend answered ${response.status} to /api/messages.`);
+    if (!response.ok) {
+      stop(); // its body is never read, and left open it keeps a connection
+      throw new Error(`The backend answered ${response.status} to /api/messages.`);
+    }
     // The door's limit stops at the headers: a body that stalls ends the same way, and its request is aborted.
     const body = await door.withTimeout(response.json(), false, door.API_TIMEOUT_MS, stop);
     return body as { records?: RecordRow[]; next?: number };

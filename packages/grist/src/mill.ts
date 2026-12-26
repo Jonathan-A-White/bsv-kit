@@ -16,7 +16,10 @@ type Door = InstanceType<typeof door.Door>;
 export async function fetchMill(d: Door): Promise<string> {
   const request = ownRequest();
   const response = await d.fetch('/me', { signal: request.signal });
-  if (!response.ok) throw new Error(`The backend answered ${response.status} to /api/me.`);
+  if (!response.ok) {
+    request.abort();
+    throw new Error(`The backend answered ${response.status} to /api/me.`);
+  }
   const body = (await request.read(response.json(), false)) as { mill?: unknown };
   const mill = typeof body.mill === 'string' ? body.mill.trim() : '';
   if (!mill) throw new Error('The backend names no mill key (POSTERN_MILL_KEY), so there is nowhere to send a grist.');

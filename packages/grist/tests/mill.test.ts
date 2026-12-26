@@ -132,3 +132,18 @@ describe('fetchMill: a /me body that never finishes (mw-k8ndoj1)', () => {
     expect(signal?.aborted).toBe(true);
   });
 });
+
+describe('fetchMill: a /me that fails (mw-dav23jp)', () => {
+  it('throws with the status and aborts the request whose body it never reads', async () => {
+    const backend = fakeBackend();
+    let signal: AbortSignal | undefined;
+    const fetchImpl = ((input: string | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/api/me')) return backend.fetch(input, init);
+      signal = init?.signal ?? undefined;
+      return Promise.resolve(stalledBody(init, 500));
+    }) as typeof fetch;
+    const d = new door.Door({ baseUrl: BASE, key: PHONE_KEY, fetch: fetchImpl });
+    await expect(fetchMill(d)).rejects.toThrow('500 to /api/me');
+    expect(signal?.aborted).toBe(true);
+  });
+});

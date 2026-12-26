@@ -4,6 +4,8 @@ Newest first. Breaking changes come first in a release, each with its migration 
 
 ## Unreleased
 
+- Fixed: the mill key lookup and a `/messages` page that answer with a failing status abort their request, so the unread
+  body does not keep the connection open (mw-dav23jp).
 - Fixed: an upload or a post that is refused with a body that never finishes rejects after 30 s with the refusal's error
   and the fallback words, instead of waiting for ever (mw-g8zpoe7).
 - Fixed: the mill key lookup, an upload and a post abort the request of a body they give up on, so the connection is not
