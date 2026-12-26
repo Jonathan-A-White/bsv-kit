@@ -367,3 +367,108 @@ describe('Door.me', () => {
     await expect(d.me()).rejects.toThrow('500');
   });
 });
+
+// A response whose headers have arrived and whose body never does; like a real fetch's, the body errors when the request is aborted.
+const stalled = (init: RequestInit | undefined, status = 200): Response =>
+  new Response(
+    new ReadableStream({
+      start(c) {
+        init?.signal?.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError')), { once: true });
+      },
+    }),
+    { status, headers: { 'Content-Type': 'application/json' } },
+  );
+
+describe('the time limit covers a JSON body that never finishes (mw-k8ndoj1)', () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** What `work` has done once `ms` have passed: 'pending', its value, or its error. */
+  async function after(work: Promise<unknown>, ms: number): Promise<() => unknown> {
+    let outcome: unknown = 'pending';
+    void work.then(
+      (v) => (outcome = v),
+      (e: unknown) => (outcome = e),
+    );
+    await vi.advanceTimersByTimeAsync(ms);
+    return () => outcome;
+  }
+  const expectTimeout = (outcome: unknown): void => {
+    expect(outcome).toBeInstanceOf(ApiTimeoutError);
+    expect((outcome as InstanceType<typeof ApiTimeoutError>).sent).toBe(false);
+  };
+  const signed = (fetchImpl: unknown, timeoutMs?: number) => new Door({ baseUrl: BASE, key: KEY, fetch: asFetch(fetchImpl), timeoutMs });
+
+  it('me(): a stalled /me body is an ApiTimeoutError after the limit, not before', async () => {
+    vi.useFakeTimers();
+    const d = signed(async (url: string, init?: RequestInit) => (isChallenge(url) ? challenge() : stalled(init)));
+    const outcome = await after(d.me(), API_TIMEOUT_MS - 1);
+    expect(outcome()).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+    expectTimeout(outcome());
+  });
+
+  it("a stalled challenge body is an ApiTimeoutError on the door's own timeoutMs, before anything was sent", async () => {
+    vi.useFakeTimers();
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => stalled(init));
+    const outcome = await after(signed(fetchImpl, 1_000).fetch('/messages', { method: 'POST', body: 'x' }), 1_000);
+    expectTimeout(outcome());
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('a stalled 401 body is an ApiTimeoutError, not "Licence required", and nothing counts as sent even for a POST', async () => {
+    vi.useFakeTimers();
+    const d = signed(async (url: string, init?: RequestInit) => (isChallenge(url) ? challenge() : stalled(init, 401)), 1_000);
+    const outcome = await after(d.fetch('/messages', { method: 'POST', body: 'x' }), 1_000);
+    expectTimeout(outcome());
+  });
+
+  it("the retry's 401 body has the same limit", async () => {
+    vi.useFakeTimers();
+    let tries = 0;
+    const d = signed(async (url: string, init?: RequestInit) => {
+      if (isChallenge(url)) return challenge();
+      return ++tries === 1 ? refusal('nonce') : stalled(init, 401);
+    }, 1_000);
+    const outcome = await after(d.fetch('/a'), 1_000);
+    expectTimeout(outcome());
+    expect(tries).toBe(2);
+  });
+
+  it('a body that finishes within the limit reads as today', async () => {
+    vi.useFakeTimers();
+    const late = (body: unknown, status = 200): Response =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            setTimeout(() => {
+              c.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+              c.close();
+            }, 999);
+          },
+        }),
+        { status },
+      );
+    const d = signed(async (url: string) => (isChallenge(url) ? late({ nonce: fixture.nonce }) : late({ pubkey: 'p' })), 1_000);
+    const outcome = await after(d.me(), 2_000);
+    expect(outcome()).toMatchObject({ pubkey: 'p' });
+    const refused = signed(async (url: string) => (isChallenge(url) ? challenge() : late({ reason: 'other' }, 401)), 1_000);
+    const no = await after(refused.fetch('/a'), 1_000);
+    expect((no() as Error).message).toMatch(/proof of who it is/);
+  });
+
+  it('a streamed response returned by door.fetch is not cut: the timer still stops at the headers', async () => {
+    vi.useFakeTimers();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    let seen: AbortSignal | undefined;
+    const fetchImpl = async (_url: string, init?: RequestInit): Promise<Response> => {
+      seen = init?.signal ?? undefined;
+      return new Response(new ReadableStream<Uint8Array>({ start: (c) => void (source = c) }));
+    };
+    const response = await new Door({ baseUrl: BASE, fetch: asFetch(fetchImpl), timeoutMs: 1_000 }).fetch('/events');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(seen?.aborted).toBe(false);
+    source.enqueue(new TextEncoder().encode('late'));
+    source.close();
+    expect(await response.text()).toBe('late');
+  });
+});

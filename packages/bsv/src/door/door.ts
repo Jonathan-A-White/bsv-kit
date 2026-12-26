@@ -11,10 +11,10 @@
 // names no reason (an older backend). A nonce refusal is retried once with a fresh challenge; a
 // failed challenge says the backend could not be reached.
 import { Hash, PrivateKey, Utils } from '@bsv/sdk';
-import { BackendUnreachableError, LICENCE_REQUIRED, RefusedError } from './errors.js';
+import { ApiTimeoutError, BackendUnreachableError, LICENCE_REQUIRED, RefusedError } from './errors.js';
 import { fetchMe } from './me.js';
 import type { Me } from './me.js';
-import { API_TIMEOUT_MS, fetchWithin } from './timeout.js';
+import { API_TIMEOUT_MS, fetchWithin, withTimeout } from './timeout.js';
 
 /** What the backend's GET /api/challenge issues: plain hex. */
 export const NONCE_SHAPE = /^[0-9a-f]{32,128}$/;
@@ -27,7 +27,8 @@ export interface DoorOptions {
   key?: Uint8Array;
   /** Defaults to the global fetch. */
   fetch?: typeof fetch;
-  /** How long any one request may go unanswered; defaults to API_TIMEOUT_MS. */
+  /** How long any one request may go unanswered (and the door's own reads of a challenge's or a 401's body take);
+   * defaults to API_TIMEOUT_MS. */
   timeoutMs?: number;
 }
 
@@ -58,12 +59,14 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Utils.toHex(Array.from(new Uint8Array(digest)));
 }
 
-/** The "reason" a backend 401 names, or undefined from an older backend. */
-async function refusalReason(response: Response): Promise<string | undefined> {
+/** The "reason" a backend 401 names, or undefined from an older backend. A body that does not arrive within `ms` is an
+ * ApiTimeoutError with nothing sent (a 401 is refused before the backend acts), never read as "no reason". */
+async function refusalReason(response: Response, ms: number): Promise<string | undefined> {
   try {
-    const body = (await response.clone().json()) as { reason?: unknown };
+    const body = (await withTimeout(response.clone().json(), false, ms)) as { reason?: unknown };
     return typeof body.reason === 'string' ? body.reason : undefined;
-  } catch {
+  } catch (err) {
+    if (err instanceof ApiTimeoutError) throw err;
     return undefined;
   }
 }
@@ -97,7 +100,7 @@ export class Door {
     if (!challengeResponse.ok) {
       throw new BackendUnreachableError(`The backend could not be reached for a sign-in code (it answered ${challengeResponse.status}). Try again in a moment.`);
     }
-    const { nonce } = (await challengeResponse.json()) as { nonce: unknown };
+    const { nonce } = (await withTimeout(challengeResponse.json(), false, this.timeoutMs)) as { nonce: unknown };
     // The same key signs a hands step's approval. A backend that could get anything signed as a
     // "nonce" could get an approval signed without asking, so only a plain hex nonce, which is
     // what the backend issues, is ever signed, and only inside the postern-v2 message.
@@ -129,10 +132,10 @@ export class Door {
 
     let response = await attempt();
     if (response.status === 401) {
-      let reason = await refusalReason(response);
+      let reason = await refusalReason(response, this.timeoutMs);
       if (privateKey && reason === 'nonce') {
         response = await attempt();
-        reason = response.status === 401 ? await refusalReason(response) : undefined;
+        reason = response.status === 401 ? await refusalReason(response, this.timeoutMs) : undefined;
       }
       if (response.status === 401) throw refusalError(reason, privateKey !== undefined);
     }

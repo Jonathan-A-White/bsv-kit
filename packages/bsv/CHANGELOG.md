@@ -4,6 +4,9 @@ Newest first. Breaking changes come first in a release, each with its migration 
 
 ## 0.3.0 (Unreleased)
 
+- Fixed: a JSON body the door reads that never finishes (a challenge, a 401, `me()`) is an `ApiTimeoutError` with `sent`
+  false, after the door's `timeoutMs` (`me()`: 30 s), instead of a wait for ever. A streamed response returned by
+  `door.fetch` is still not cut off (mw-k8ndoj1).
 - Fixed: a `WhatsOnChainReader` request whose answer has not begun within 30 s is aborted and rejects with a `ChainError`
   ("WhatsOnChain did not answer within 30 seconds."), with no second try, so a licence check no longer waits for ever on a
   silent WhatsOnChain. A slow body is not cut off (mw-mr4xgrw.165).

@@ -82,6 +82,9 @@ const res = await d.fetch('/messages?since=0'); // GET /api/messages?since=0, si
 refusal is retried once. Failures are typed: `ApiTimeoutError`, `BackendUnreachableError`,
 `RefusedError` (`isPermanentRefusal`), and `NoLicenceError` from `me()`. `baseUrl`, `key` and
 `fetch` (and `timeoutMs`) are inputs; nothing reads the page or the browser.
+A request unanswered for `timeoutMs` (30 s) is an `ApiTimeoutError`, and so is a JSON body the door reads itself (a
+challenge, a 401, `me()`, whose limit is 30 s) that does not finish. The body of a response `fetch` returns is the
+caller's to read and is not cut off; put `door.withTimeout` round it if it should be.
 
 ```ts
 const held = await licence.hasLicence(publicKeyHex, 'postern');           // a mint, no later transfer

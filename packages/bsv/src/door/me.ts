@@ -4,6 +4,7 @@
 // "legacy".
 import type { Door } from './door.js';
 import { LICENCE_REQUIRED, NoLicenceError, RefusedError } from './errors.js';
+import { withTimeout } from './timeout.js';
 
 export type Feature = 'direct' | 'events' | 'view' | 'beads' | 'me';
 
@@ -43,7 +44,7 @@ export async function fetchMe(door: Door): Promise<Me> {
   }
   if (response.status === 404 || response.status === 405) return LEGACY;
   if (!response.ok) throw new Error(`The backend answered ${response.status} to /api/me.`);
-  const body = (await response.json()) as Partial<Me>;
+  const body = (await withTimeout(response.json(), false)) as Partial<Me>;
   return {
     pubkey: typeof body.pubkey === 'string' ? body.pubkey : '',
     mayor: typeof body.mayor === 'string' ? body.mayor : '',
