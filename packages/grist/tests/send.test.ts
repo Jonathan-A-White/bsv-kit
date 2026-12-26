@@ -1,8 +1,8 @@
 import { EncryptedMessage, PrivateKey, Utils } from '@bsv/sdk';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { door } from 'bsv-kit/bsv';
 import { grist } from '../src/index.js';
-import { BASE, MILL, PHONE, PHONE_KEY, bytesOf, fakeBackend, fromHex } from './support/backend.js';
+import { BASE, MILL, PHONE, PHONE_KEY, bytesOf, fakeBackend, fromHex, stalledBody } from './support/backend.js';
 import fixture from './fixtures/postern-grist.json' with { type: 'json' };
 
 const { sendGrist } = grist;
@@ -351,4 +351,63 @@ describe('sendGristRecord', () => {
     backend.postResult = { txid: `direct:${'c'.repeat(64)}` };
     await expect(grist.sendGristRecord({ door: d, key: PHONE_KEY, app: 'cairn', kind: 'sweep', v: '1.1', input: INPUT, photos: [] })).rejects.toThrow(/seq/);
   });
+});
+
+describe('sendGrist: a body that never finishes (mw-g8zpoe7)', () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A send on the fake Postern whose POST to `route` answers `status` with headers and no body, run under the fake
+   * clock to one millisecond short of the limit. */
+  async function stalledSend(route: '/blobs' | '/messages', status: number) {
+    vi.useFakeTimers();
+    const backend = fakeBackend();
+    const signals: AbortSignal[] = [];
+    const fetchImpl = ((input: string | URL, init?: RequestInit) => {
+      if (init?.method !== 'POST' || !String(input).endsWith(`/api${route}`)) return backend.fetch(input, init);
+      signals.push(init.signal!);
+      return Promise.resolve(stalledBody(init, status));
+    }) as typeof fetch;
+    const d = new door.Door({ baseUrl: BASE, key: PHONE_KEY, fetch: fetchImpl });
+    let outcome: unknown = 'pending';
+    void sendGrist({ door: d, key: PHONE_KEY, app: 'cairn', kind: 'sweep', v: '1.1', input: INPUT, photos: [photo(1)], mill: MILL.publicKeyHex }).then(
+      (v) => (outcome = v),
+      (e: unknown) => (outcome = e),
+    );
+    await vi.advanceTimersByTimeAsync(door.API_TIMEOUT_MS - 1);
+    expect(outcome).toBe('pending');
+    expect(signals.map((s) => s.aborted)).toEqual([false]);
+    await vi.advanceTimersByTimeAsync(1);
+    return { outcome, signals };
+  }
+
+  for (const [what, route, words] of [
+    ['an upload', '/blobs', 'The image upload failed.'],
+    ['a post', '/messages', 'The backend refused the grist.'],
+  ] as const) {
+    it(`${what} refused with a body that never finishes is a RefusedError with the fallback words, and its request is aborted`, async () => {
+      const { outcome, signals } = await stalledSend(route, 413);
+      expect(outcome).toBeInstanceOf(door.RefusedError);
+      expect(outcome).toMatchObject({ status: 413, message: words });
+      expect(signals.map((s) => s.aborted)).toEqual([true]);
+    });
+  }
+
+  it('a gateway error on the post with a body that never finishes is a BackendUnreachableError, and its request is aborted', async () => {
+    const { outcome, signals } = await stalledSend('/messages', 503);
+    expect(outcome).toBeInstanceOf(door.BackendUnreachableError);
+    expect(outcome).toMatchObject({ message: 'The backend refused the grist.' });
+    expect(signals.map((s) => s.aborted)).toEqual([true]);
+  });
+
+  for (const [what, route, sent] of [
+    ['an upload', '/blobs', false],
+    ['a post', '/messages', true],
+  ] as const) {
+    it(`${what} accepted with a body that never finishes is an ApiTimeoutError (sent ${sent}), and its request is aborted`, async () => {
+      const { outcome, signals } = await stalledSend(route, 201);
+      expect(outcome).toBeInstanceOf(door.ApiTimeoutError);
+      expect((outcome as InstanceType<typeof door.ApiTimeoutError>).sent).toBe(sent);
+      expect(signals.map((s) => s.aborted)).toEqual([true]);
+    });
+  }
 });

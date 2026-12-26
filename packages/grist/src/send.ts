@@ -5,11 +5,12 @@
 import { door } from 'bsv-kit/bsv';
 import { GristInputError } from './errors.js';
 import { fetchMill } from './mill.js';
+import { ownRequest, type OwnRequest } from './request.js';
 import { recordScriptHex, sealBytes, sealEnvelope } from './seal.js';
 import { GRIST_FILE_TYPES } from './types.js';
 import type { Attachment, Envelope, GristFile, GristFileType, GristHeader, GristPlaintext, Photo, SentGrist } from './types.js';
 
-const { BackendUnreachableError, RefusedError, withTimeout } = door;
+const { BackendUnreachableError, RefusedError } = door;
 type Door = InstanceType<typeof door.Door>;
 
 /** The most photos one grist carries (section 19). */
@@ -70,13 +71,14 @@ function filesOf(params: SendGristParams): GristFile[] {
   return [...(params.photos ?? []), ...(params.attachments ?? []).map((f) => ({ ...f, mime: baseMime(f.mime) }))];
 }
 
-/** What the backend's refusal says, in its own words. */
-async function refusalMessage(response: Response, fallback: string): Promise<string> {
+/** What the backend's refusal says, in its own words. A refusal whose body does not arrive in time is still a refusal:
+ * the fallback says it, and its `request` is aborted. */
+async function refusalMessage(response: Response, request: OwnRequest, fallback: string): Promise<string> {
   try {
-    const body = (await response.clone().json()) as { error?: unknown };
+    const body = (await request.read(response.clone().json(), false)) as { error?: unknown };
     if (typeof body.error === 'string' && body.error) return body.error;
   } catch {
-    // not JSON: the fallback says it
+    // not JSON, or not arrived in time: the fallback says it
   }
   return fallback;
 }
@@ -131,29 +133,33 @@ function check(params: SendGristParams): void {
 }
 
 async function upload(d: Door, sealed: Uint8Array, file: GristFile): Promise<Attachment> {
+  const request = ownRequest();
   const response = await d.fetch('/blobs', {
+    signal: request.signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
     body: sealed.buffer.slice(sealed.byteOffset, sealed.byteOffset + sealed.byteLength) as ArrayBuffer,
   });
-  if (!response.ok) throw new RefusedError(await refusalMessage(response, 'The image upload failed.'), response.status);
+  if (!response.ok) throw new RefusedError(await refusalMessage(response, request, 'The image upload failed.'), response.status);
   // The upload has not sent the grist: a timeout here means nothing has gone.
-  const body = (await withTimeout(response.json(), false)) as { hash?: unknown; size?: unknown };
+  const body = (await request.read(response.json(), false)) as { hash?: unknown; size?: unknown };
   if (typeof body.hash !== 'string' || typeof body.size !== 'number') throw new Error('The upload succeeded but returned no hash.');
   return { hash: body.hash, size: body.size, mime: file.mime, ...(file.name === undefined ? {} : { name: file.name }) };
 }
 
 async function post(d: Door, scriptHex: string, clientId: string | undefined): Promise<{ txid: string; seq: number | undefined }> {
+  const request = ownRequest();
   const response = await d.fetch('/messages', {
+    signal: request.signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(clientId ? { scriptHex, clientId } : { scriptHex }),
   });
   if (response.status === 502 || response.status === 503 || response.status === 504) {
-    throw new BackendUnreachableError(await refusalMessage(response, 'The backend refused the grist.'));
+    throw new BackendUnreachableError(await refusalMessage(response, request, 'The backend refused the grist.'));
   }
-  if (!response.ok) throw new RefusedError(await refusalMessage(response, 'The backend refused the grist.'), response.status);
-  const body = (await withTimeout(response.json(), true)) as { txid?: unknown; seq?: unknown };
+  if (!response.ok) throw new RefusedError(await refusalMessage(response, request, 'The backend refused the grist.'), response.status);
+  const body = (await request.read(response.json(), true)) as { txid?: unknown; seq?: unknown };
   if (typeof body.txid !== 'string') throw new Error('The backend took the grist but named no id.');
   return { txid: body.txid, seq: typeof body.seq === 'number' ? body.seq : undefined };
 }

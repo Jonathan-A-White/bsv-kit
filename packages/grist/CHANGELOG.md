@@ -4,6 +4,10 @@ Newest first. Breaking changes come first in a release, each with its migration 
 
 ## Unreleased
 
+- Fixed: an upload or a post that is refused with a body that never finishes rejects after 30 s with the refusal's error
+  and the fallback words, instead of waiting for ever (mw-g8zpoe7).
+- Fixed: the mill key lookup, an upload and a post abort the request of a body they give up on, so the connection is not
+  left open (mw-g8zpoe7).
 - Fixed: the mill key lookup and a `/messages` page whose JSON body never finishes end after 30 s in an `ApiTimeoutError`
   instead of waiting for ever; a stalled page's request is aborted (mw-k8ndoj1).
 

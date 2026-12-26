@@ -38,8 +38,9 @@ const answer = await grist.awaitAnswer(txid, { door: d, key, signal }); // polls
   skip that call) and pages `GET /api/messages?since=` from the grist's own seq, never from 0, until a grist record from the mill, sealed by the
   mill, whose `re` is `txid` arrives. `refused` and `failed` resolve too. Aborting `signal` rejects
   with `AwaitAbortedError` (name `AbortError`).
-- The mill key lookup and each `/messages` page have 30 s for their JSON body once it has begun; one that never finishes
-  is the door's `ApiTimeoutError`.
+- The mill key lookup, each upload, the post and each `/messages` page have 30 s for their JSON body once it has begun;
+  one that never finishes is the door's `ApiTimeoutError`, and its request is aborted. A refusal (a failing status) whose
+  body never finishes is still a refusal, with grist's own words in place of the backend's.
 - `decryptAnswer(ct, key)` opens one answer record's `ct`.
 
 ### Recordings, names, and keeping the cursor yourself

@@ -112,8 +112,12 @@ describe('fetchMill: a /me body that never finishes (mw-k8ndoj1)', () => {
   it('is an ApiTimeoutError after the limit, with nothing sent', async () => {
     vi.useFakeTimers();
     const backend = fakeBackend();
-    const fetchImpl = ((input: string | URL, init?: RequestInit) =>
-      String(input).endsWith('/api/me') ? Promise.resolve(stalledBody(init)) : backend.fetch(input, init)) as typeof fetch;
+    let signal: AbortSignal | undefined;
+    const fetchImpl = ((input: string | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/api/me')) return backend.fetch(input, init);
+      signal = init?.signal ?? undefined;
+      return Promise.resolve(stalledBody(init));
+    }) as typeof fetch;
     const d = new door.Door({ baseUrl: BASE, key: PHONE_KEY, fetch: fetchImpl });
     let outcome: unknown = 'pending';
     void fetchMill(d).then(
@@ -125,5 +129,6 @@ describe('fetchMill: a /me body that never finishes (mw-k8ndoj1)', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(outcome).toBeInstanceOf(door.ApiTimeoutError);
     expect((outcome as InstanceType<typeof door.ApiTimeoutError>).sent).toBe(false);
+    expect(signal?.aborted).toBe(true);
   });
 });

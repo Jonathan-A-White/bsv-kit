@@ -9,6 +9,9 @@ Each library keeps its own changelog; this one records the repo's releases (the 
 
 ## Unreleased
 
+- Fixed: a send the server refuses with an answer that never finishes is now refused after 30 s instead of waiting for
+  ever, and the door and grist close the connection of any answer they give up on; see
+  [the bsv changelog](packages/bsv/CHANGELOG.md) and [the grist changelog](packages/grist/CHANGELOG.md) (mw-g8zpoe7).
 - Fixed: a server that begins an answer and never finishes it no longer leaves the door or grist waiting for ever; after
   30 s it is an `ApiTimeoutError`; see [the bsv changelog](packages/bsv/CHANGELOG.md) and
   [the grist changelog](packages/grist/CHANGELOG.md) (mw-k8ndoj1).

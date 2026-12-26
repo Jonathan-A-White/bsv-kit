@@ -3,6 +3,7 @@
 // the AI is allowed only on a licensed key, so every send and every read goes through a function here that refuses first.
 import { door } from 'bsv-kit/bsv';
 import { AwaitAbortedError } from './errors.js';
+import { ownRequest } from './request.js';
 import { gristStart, pause, POLL_INTERVAL_MS, readAnswerPage } from './answer.js';
 import type { AwaitAnswerOptions, ReadAnswerPageOptions } from './answer.js';
 import { sendGristRecord } from './send.js';
@@ -13,9 +14,10 @@ type Door = InstanceType<typeof door.Door>;
 
 /** The mill's public key as the backend names it, or an Error when it names none. */
 export async function fetchMill(d: Door): Promise<string> {
-  const response = await d.fetch('/me');
+  const request = ownRequest();
+  const response = await d.fetch('/me', { signal: request.signal });
   if (!response.ok) throw new Error(`The backend answered ${response.status} to /api/me.`);
-  const body = (await door.withTimeout(response.json(), false)) as { mill?: unknown };
+  const body = (await request.read(response.json(), false)) as { mill?: unknown };
   const mill = typeof body.mill === 'string' ? body.mill.trim() : '';
   if (!mill) throw new Error('The backend names no mill key (POSTERN_MILL_KEY), so there is nowhere to send a grist.');
   return mill;
