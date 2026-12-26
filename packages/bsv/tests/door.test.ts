@@ -515,8 +515,7 @@ describe('a body given up on aborts its request (mw-g8zpoe7)', () => {
     });
   }
 
-  // As before this story: the abort ends the read, so the 401 names no reason. The caller's abort still reaches the request.
-  it("the caller's own abort during a stalled 401 body gives what it gave before, and aborts the request", async () => {
+  it("the caller's own abort during a stalled 401 body rejects with the AbortError, not \"Licence required\" (mw-uazuuob)", async () => {
     vi.useFakeTimers();
     const { d, signals } = stallingDoor((url) => !isChallenge(url), 401);
     const caller = new AbortController();
@@ -524,9 +523,27 @@ describe('a body given up on aborts its request (mw-g8zpoe7)', () => {
     expect(outcome()).toBe('pending');
     caller.abort();
     await vi.advanceTimersByTimeAsync(0);
-    expect(outcome()).toBeInstanceOf(RefusedError);
-    expect((outcome() as Error).message).toBe(door.LICENCE_REQUIRED);
+    expect(outcome()).not.toBeInstanceOf(RefusedError);
+    expect((outcome() as Error).name).toBe('AbortError');
     expect(aborted(signals)).toEqual([true]);
+  });
+
+  it("the caller's own abort during the retry's stalled 401 body rejects with the AbortError too (mw-uazuuob)", async () => {
+    vi.useFakeTimers();
+    let tries = 0;
+    const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (isChallenge(url)) return challenge();
+      return ++tries === 1 ? refusal('nonce') : stalled(init, 401);
+    };
+    const caller = new AbortController();
+    const d = new Door({ baseUrl: BASE, key: KEY, fetch: asFetch(fetchImpl), timeoutMs: 1_000 });
+    const outcome = await outcomeAfter(d.fetch('/a', { signal: caller.signal }), 500);
+    expect(tries).toBe(2);
+    expect(outcome()).toBe('pending');
+    caller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome()).not.toBeInstanceOf(RefusedError);
+    expect((outcome() as Error).name).toBe('AbortError');
   });
 
   it("a streamed response of a signed door is not aborted after the limit, and the caller's own signal still aborts it", async () => {

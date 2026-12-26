@@ -4,6 +4,8 @@ Newest first. Breaking changes come first in a release, each with its migration 
 
 ## 0.3.0 (Unreleased)
 
+- Fixed: your own abort while the door reads a 401's body rejects `door.fetch` with the `AbortError`, no longer with
+  "Licence required" (mw-uazuuob).
 - Fixed: when the door gives up on a body (a challenge, a 401, `me()`), it aborts that request, so the connection is not
   left open. A streamed response returned by `door.fetch` is still not aborted (mw-g8zpoe7).
 - Fixed: a JSON body the door reads that never finishes (a challenge, a 401, `me()`) is an `ApiTimeoutError` with `sent`

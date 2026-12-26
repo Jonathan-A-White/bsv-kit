@@ -61,13 +61,13 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 
 /** The "reason" a backend 401 names, or undefined from an older backend. A body that does not arrive within `ms` is an
  * ApiTimeoutError with nothing sent (a 401 is refused before the backend acts), never read as "no reason", and its
- * `request` is aborted. */
+ * `request` is aborted. Nor is a read ended by an abort of `request` (the caller's own): its error passes through. */
 async function refusalReason(response: Response, request: AbortController, ms: number): Promise<string | undefined> {
   try {
     const body = (await withTimeout(response.clone().json(), false, ms, () => request.abort())) as { reason?: unknown };
     return typeof body.reason === 'string' ? body.reason : undefined;
   } catch (err) {
-    if (err instanceof ApiTimeoutError) throw err;
+    if (err instanceof ApiTimeoutError || request.signal.aborted) throw err;
     return undefined;
   }
 }
