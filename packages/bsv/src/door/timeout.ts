@@ -25,6 +25,29 @@ export function withTimeout<T>(work: Promise<T>, sent: boolean, ms = API_TIMEOUT
   return within(work, ms, () => new ApiTimeoutError(sent), onTimeout);
 }
 
+/** `response` with its body read whole, given up on once no byte of it has come for `ms`, counted again from each
+ * piece: a slow body is read, a stalled one rejects with what `expired` makes, and `abort` ends its request.
+ * Lifted from Postern's readWithin (src/services/timedFetch.ts). */
+export async function bodyWithin(response: Response, ms: number, expired: () => Error, abort: () => void): Promise<Response> {
+  if (!response.body) return response;
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const { value, done } = await within(reader.read(), ms, expired, abort);
+    if (done) break;
+    chunks.push(value);
+    length += value.length;
+  }
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.length;
+  }
+  return new Response(bytes, { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
 /** A controller of one request's own, aborted too when the caller's signal is. */
 export function requestController(caller?: AbortSignal | null): AbortController {
   const controller = new AbortController();

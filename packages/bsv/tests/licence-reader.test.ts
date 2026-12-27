@@ -302,25 +302,23 @@ describe('WhatsOnChainReader time limit', () => {
     expect(signals[0]?.aborted).toBe(true);
   });
 
-  it('does not cut off a body that arrives 120 s after its headers', async () => {
-    const fetchFn = (async (_input: string | URL, init?: RequestInit) => {
+  it('does not cut off a body still coming 145 s after its headers, a piece every 29 s', async () => {
+    const fetchFn = (async () => {
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
-          const late = setTimeout(() => {
-            controller.enqueue(new TextEncoder().encode('00ff\n'));
-            controller.close();
-          }, 120_000);
-          init?.signal?.addEventListener('abort', () => {
-            clearTimeout(late);
-            controller.error(new DOMException('This operation was aborted', 'AbortError'));
-          });
+          ['00', '11', '22', '33', 'ff\n'].forEach((piece, i, pieces) =>
+            setTimeout(() => {
+              controller.enqueue(new TextEncoder().encode(piece));
+              if (i === pieces.length - 1) controller.close();
+            }, 29_000 * (i + 1)),
+          );
         },
       });
       return new Response(body, { status: 200 });
     }) as typeof fetch;
     const seen = watch(new WhatsOnChainReader({ fetch: fetchFn, delay: async () => {} }).getTransactionHex(TXID));
-    await vi.advanceTimersByTimeAsync(120_000);
-    await vi.waitFor(() => expect(seen).toEqual({ value: '00ff' }));
+    await vi.advanceTimersByTimeAsync(145_000);
+    await vi.waitFor(() => expect(seen).toEqual({ value: '00112233ff' }));
   });
 
   it('makes a licence check reject, not wait for ever, when WhatsOnChain never answers', async () => {
@@ -329,5 +327,116 @@ describe('WhatsOnChainReader time limit', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(seen.error).toBeInstanceOf(ChainError);
     expect((seen.error as Error).message).toContain('WhatsOnChain did not answer');
+  });
+});
+
+describe('WhatsOnChainReader bodies that stall', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const TXID = 'c'.repeat(64);
+  const encode = (text: string) => new TextEncoder().encode(text);
+
+  /** A body that sends `pieces`, one every `everyMs`, then ends if `ends`; aborting the request errors it, as fetch does. */
+  function pacedBody(signal: AbortSignal | null | undefined, pieces: string[], everyMs: number, ends: boolean) {
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        const timers = pieces.map((piece, i) =>
+          setTimeout(() => {
+            controller.enqueue(encode(piece));
+            if (ends && i === pieces.length - 1) controller.close();
+          }, everyMs * (i + 1)),
+        );
+        signal?.addEventListener('abort', () => {
+          timers.forEach(clearTimeout);
+          controller.error(new DOMException('This operation was aborted', 'AbortError'));
+        });
+      },
+    });
+  }
+
+  /** Answers call n with `answer(n)`: a status and a body made for that request; keeps each request's signal. */
+  function fetchOf(answer: (call: number) => { status: number; body: (signal: AbortSignal | null | undefined) => ReadableStream<Uint8Array> | string }) {
+    const signals: AbortSignal[] = [];
+    const fetchFn = (async (_input: string | URL, init?: RequestInit) => {
+      const signal = init?.signal as AbortSignal;
+      signals.push(signal);
+      const { status, body } = answer(signals.length - 1);
+      return new Response(body(signal), { status });
+    }) as typeof fetch;
+    return { fetchFn, signals };
+  }
+
+  /** Headers, then nothing. */
+  const stalled = (signal: AbortSignal | null | undefined) => pacedBody(signal, [], 0, false);
+
+  function watch(work: Promise<unknown>) {
+    const seen: { value?: unknown; error?: unknown } = {};
+    work.then(
+      (value) => (seen.value = value),
+      (error: unknown) => (seen.error = error),
+    );
+    return seen;
+  }
+
+  const readerFor = (fetchFn: typeof fetch) => new WhatsOnChainReader({ fetch: fetchFn, delay: async () => {} });
+
+  const reads: [string, (reader: InstanceType<typeof WhatsOnChainReader>) => Promise<unknown>, string][] = [
+    ['getAddressHistory', (reader) => reader.getAddressHistory('addr1'), '[]'],
+    ['getUnconfirmedAddressHistory', (reader) => reader.getUnconfirmedAddressHistory('addr1'), '[]'],
+    ['getTransactionHex', (reader) => reader.getTransactionHex(TXID), '00ff'],
+    ['getTransactionHexes', (reader) => reader.getTransactionHexes([TXID]), '[]'],
+  ];
+
+  async function expectGivenUp(seen: { value?: unknown; error?: unknown }, signals: AbortSignal[]) {
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(seen).toEqual({});
+    expect(signals[0]?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seen.error).toBeInstanceOf(ChainError);
+    expect((seen.error as Error).message).toBe('WhatsOnChain did not answer within 30 seconds.');
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(true);
+  }
+
+  it.each(reads)('%s gives up on a 200 whose body never ends, aborting the fetch and not asking again', async (_name, read) => {
+    const { fetchFn, signals } = fetchOf(() => ({ status: 200, body: stalled }));
+    await expectGivenUp(watch(read(readerFor(fetchFn))), signals);
+  });
+
+  it.each(reads)('%s gives up on a refusal whose body never ends', async (_name, read) => {
+    const { fetchFn, signals } = fetchOf(() => ({ status: 500, body: stalled }));
+    await expectGivenUp(watch(read(readerFor(fetchFn))), signals);
+  });
+
+  it('reads whole a body that sends a piece every 20 s for 100 s', async () => {
+    const { fetchFn, signals } = fetchOf(() => ({ status: 200, body: (signal) => pacedBody(signal, ['00', '11', '22', '33', '44'], 20_000, true) }));
+    const seen = watch(readerFor(fetchFn).getTransactionHex(TXID));
+    await vi.advanceTimersByTimeAsync(100_000);
+    await vi.waitFor(() => expect(seen).toEqual({ value: '0011223344' }));
+    expect(signals[0]?.aborted).toBe(false);
+  });
+
+  it.each(reads)('%s leaves no timer pending after a read that ended well', async (_name, read, answer) => {
+    const { fetchFn } = fetchOf(() => ({ status: 200, body: () => answer }));
+    const seen = watch(read(readerFor(fetchFn)));
+    await vi.waitFor(() => expect(seen).toHaveProperty('value'));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('aborts the request of a 429 whose body never ends, not the next one, whose answer it returns', async () => {
+    const { fetchFn, signals } = fetchOf((call) => (call === 0 ? { status: 429, body: stalled } : { status: 200, body: () => '00ff\n' }));
+    await expect(readerFor(fetchFn).getTransactionHex(TXID)).resolves.toBe('00ff');
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+  });
+
+  it('aborts every request of a 429 it gives up on after the last try', async () => {
+    const { fetchFn, signals } = fetchOf(() => ({ status: 429, body: stalled }));
+    await expect(readerFor(fetchFn).getTransactionHex(TXID)).rejects.toMatchObject({ name: 'ChainError', status: 429 });
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, true, true]);
   });
 });

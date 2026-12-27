@@ -1,13 +1,13 @@
 // The real ChainReader: WhatsOnChain's REST API. Lifted from spell-forge-bsv's WhatsOnChainProvider
 // (the read methods), with fetch, the base URL and the delay as inputs; the URLs, the pacing and the
 // retries are its own (tests/fixtures/postern-licence.json is what it did).
-import { headersWithin } from '../door/timeout.js';
+import { bodyWithin, headersWithin, requestController } from '../door/timeout.js';
 import type { AddressHistoryEntry, ChainReader } from './reader.js';
 
 /** Postern's chainConfig.providerBaseUrl: the testnet. */
 export const WOC_TESTNET_URL = 'https://api.whatsonchain.com/v1/bsv/test';
 
-/** How long a request may go with no answer begun (no headers) before it is aborted. */
+/** How long a request may go with no answer begun (no headers), and then its body with no byte, before it is aborted. */
 export const WOC_ANSWER_TIMEOUT_MS = 30_000;
 
 const MAX_ATTEMPTS = 3;
@@ -177,14 +177,17 @@ export class WhatsOnChainReader implements ChainReader {
     return found;
   }
 
+  /** The answer to `path`, its body already read: no caller of this waits on the network. */
   private async request(path: string, init?: RequestInit): Promise<Response> {
     const url = `${this.baseUrl}${path}`;
     let retryDelayMs = INITIAL_RETRY_DELAY_MS;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       let response: Response;
       const unanswered = new ChainError(`WhatsOnChain did not answer within ${WOC_ANSWER_TIMEOUT_MS / 1000} seconds.`);
+      // Each try has its own: aborting one leaves the next alone.
+      const own = requestController(init?.signal);
       try {
-        response = await headersWithin(this.fetchImpl, url, init, WOC_ANSWER_TIMEOUT_MS, () => unanswered);
+        response = await headersWithin(this.fetchImpl, url, { ...init, signal: own.signal }, WOC_ANSWER_TIMEOUT_MS, () => unanswered);
       } catch (error) {
         // Silence is not tried again: the caller has waited long enough.
         if (error === unanswered) throw error;
@@ -197,11 +200,14 @@ export class WhatsOnChainReader implements ChainReader {
         continue;
       }
       if (response.status === 429) {
+        // Its body is never read: left open, a stalled one would keep the connection.
+        own.abort();
         if (attempt === MAX_ATTEMPTS) throw new ChainError('WhatsOnChain rate-limited the request (429) after retries', { status: 429 });
         await this.delay(retryDelayMs);
         retryDelayMs *= 2;
         continue;
       }
+      response = await bodyWithin(response, WOC_ANSWER_TIMEOUT_MS, () => unanswered, () => own.abort());
       if (!response.ok) {
         const bodyText = (await response.text()).trim().slice(0, MAX_ERROR_BODY_CHARS);
         throw new ChainError(`WhatsOnChain said ${response.status}${bodyText ? `: ${bodyText}` : ''}`, { status: response.status });

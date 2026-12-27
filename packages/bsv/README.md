@@ -98,8 +98,8 @@ The chain is read through a `ChainReader` (`getAddressHistory`, optional `getUnc
 `getTransactionHex`, optional `getTransactionHexes`, a bulk read). The default is `WhatsOnChainReader` (testnet,
 `fetch` and the base URL are inputs; paced and retried as Postern's provider is; it reads transactions in bulk,
 20 a request, through WhatsOnChain's `/txs/hex`); `FakeChainReader` is the in-memory double for tests. One check
-reads each transaction once. A request with no answer begun within 30 s is aborted and rejects with a `ChainError`,
-and is not tried again; a body that has started is not cut off.
+reads each transaction once. A request with no answer begun within 30 s, or a body with no byte for 30 s, is aborted
+and rejects with a `ChainError`, and is not tried again; a slow body that keeps coming is read whole.
 `collection` may be a list in order of preference. A key holds a licence when a type-M record in
 its own address history names it holder of the collection and no type-TR record moves that mint away.
 `indexing` means no mint shows yet but `pending` names one broadcast within `graceMs` (default 10
