@@ -593,3 +593,59 @@ describe('a failing status whose body is never read aborts its request (mw-dav23
     });
   }
 });
+
+describe("the caller's abort reaches the sign-in challenge (mw-w3jqiys)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const abortError = (): DOMException => new DOMException('aborted', 'AbortError');
+  type Stall = 'no answer' | 'a body that stalls';
+
+  /** A signed door whose challenge number `stallAt` stalls as `stall` says; every signed request is refused for its nonce.
+   * Like a real fetch, a signal already aborted sends nothing. `count` is how many of each request went out. */
+  function doorStallingAt(stallAt: number, stall: Stall) {
+    const count = { challenges: 0, signed: 0 };
+    const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (init?.signal?.aborted) throw abortError();
+      if (!isChallenge(url)) {
+        count.signed++;
+        return refusal('nonce');
+      }
+      if (++count.challenges !== stallAt) return challenge();
+      if (stall === 'a body that stalls') return stalled(init);
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(abortError()), { once: true }));
+    };
+    return { d: new Door({ baseUrl: BASE, key: KEY, fetch: asFetch(fetchImpl), timeoutMs: 1_000 }), count };
+  }
+
+  for (const [when, stallAt, stall] of [
+    ['while the challenge has no answer', 1, 'no answer'],
+    ["while the challenge's body stalls", 1, 'a body that stalls'],
+    ['while the second challenge, after a refused nonce, has no answer', 2, 'no answer'],
+    ["while the second challenge's body stalls", 2, 'a body that stalls'],
+  ] as const) {
+    it(`an abort ${when} rejects with the AbortError at once, and no further signed request is sent`, async () => {
+      vi.useFakeTimers();
+      const { d, count } = doorStallingAt(stallAt, stall);
+      const caller = new AbortController();
+      let outcome: unknown = 'pending';
+      void d.fetch('/a', { method: 'POST', body: 'x', signal: caller.signal }).then(
+        (v) => (outcome = v),
+        (e: unknown) => (outcome = e),
+      );
+      await vi.advanceTimersByTimeAsync(500);
+      expect(outcome).toBe('pending');
+      expect(count).toEqual({ challenges: stallAt, signed: stallAt - 1 });
+      caller.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(outcome).not.toBeInstanceOf(ApiTimeoutError);
+      expect((outcome as Error).name).toBe('AbortError');
+      expect(count).toEqual({ challenges: stallAt, signed: stallAt - 1 });
+    });
+  }
+
+  it('a signal aborted before the call rejects with the AbortError and sends no signed request', async () => {
+    const { d, count } = doorStallingAt(0, 'no answer');
+    await expect(d.fetch('/a', { method: 'POST', body: 'x', signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(count).toEqual({ challenges: 0, signed: 0 });
+  });
+});

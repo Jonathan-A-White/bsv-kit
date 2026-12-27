@@ -96,8 +96,12 @@ export class Door {
     this.timeoutMs = options.timeoutMs ?? API_TIMEOUT_MS;
   }
 
-  private async signedAuthorizationHeader(privateKey: PrivateKey, request: { method: string; target: string; body: Uint8Array }): Promise<string> {
-    const challenge = requestController();
+  private async signedAuthorizationHeader(
+    privateKey: PrivateKey,
+    request: { method: string; target: string; body: Uint8Array },
+    caller?: AbortSignal | null,
+  ): Promise<string> {
+    const challenge = requestController(caller);
     const challengeResponse = await fetchWithin(this.fetchImpl, `${this.base}/challenge`, { signal: challenge.signal }, false, this.timeoutMs);
     if (!challengeResponse.ok) {
       challenge.abort(); // its body is never read, and left open it keeps a connection
@@ -131,7 +135,7 @@ export class Door {
     // that is returned is never aborted from here.
     const attempt = async (): Promise<{ response: Response; own: AbortController }> => {
       const headers = new Headers(init?.headers);
-      if (privateKey && request) headers.set('Authorization', await this.signedAuthorizationHeader(privateKey, request));
+      if (privateKey && request) headers.set('Authorization', await this.signedAuthorizationHeader(privateKey, request, init?.signal));
       const own = requestController(init?.signal);
       return { response: await fetchWithin(this.fetchImpl, url, { ...init, headers, signal: own.signal }, sent, this.timeoutMs), own };
     };
