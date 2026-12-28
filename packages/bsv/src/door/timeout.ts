@@ -59,14 +59,25 @@ export async function bodyWithin(response: Response, ms: number, expired: () => 
   return new Response(bytes, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
-/** A controller of one request's own, aborted too when the caller's signal is. */
-export function requestController(caller?: AbortSignal | null): AbortController {
-  const controller = new AbortController();
+/** One request's own signal, and the `abort` that ends that request alone. */
+export interface RequestController {
+  signal: AbortSignal;
+  abort(): void;
+}
+
+/** A controller of one request's own, aborted too (with the caller's reason) when the caller's signal is. AbortSignal.any
+ * makes that link weakly, so nothing gathers on a signal the caller keeps for hours. Where there is none (iOS before
+ * 17.4, Chrome before 116) a listener on the caller's signal makes it, and stays there until the caller aborts: it
+ * cannot be taken off at the headers, since the caller's abort must still end a streamed body. */
+export function requestController(caller?: AbortSignal | null): RequestController {
+  const own = new AbortController();
+  const abort = (): void => own.abort();
   if (caller) {
-    if (caller.aborted) controller.abort(caller.reason);
-    else caller.addEventListener('abort', () => controller.abort(caller.reason), { once: true });
+    if (typeof AbortSignal.any === 'function') return { signal: AbortSignal.any([caller, own.signal]), abort };
+    if (caller.aborted) own.abort(caller.reason);
+    else caller.addEventListener('abort', () => own.abort(caller.reason), { once: true });
   }
-  return controller;
+  return { signal: own.signal, abort };
 }
 
 /** One fetch that is aborted, and rejected with what `expired` makes, if no

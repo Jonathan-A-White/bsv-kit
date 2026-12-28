@@ -57,9 +57,10 @@ function answerIn<A>(row: RecordRow, key: Uint8Array, mine: string, mill: string
   }
 }
 
-/** One call of GET /api/messages (`query` is `since=…` or `txid=…`). The door adds a listener to the signal it is given and
- * never removes it, so each call gets a signal of its own, linked to the caller's: a wait of hours does not pile listeners
- * on the caller's. */
+/** One call of GET /api/messages (`query` is `since=…` or `txid=…`). Where there is no AbortSignal.any (iOS before 17.4,
+ * Chrome before 116) the door adds a listener to the signal it is given that stays until that signal aborts, so each call
+ * gets a signal of its own, linked to the caller's only while the call runs: a wait of hours does not pile listeners on
+ * the caller's. */
 async function page(d: Door, query: string, signal: AbortSignal | undefined): Promise<{ records?: RecordRow[]; next?: number }> {
   const own = new AbortController();
   const stop = (): void => own.abort();

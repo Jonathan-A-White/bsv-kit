@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { PrivateKey, PublicKey, Signature } from '@bsv/sdk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { door } from '../src/index.js';
 import fixture from './fixtures/postern-door.json' with { type: 'json' };
 
@@ -699,4 +699,71 @@ describe('a connection that breaks in the middle of a body (mw-l4ru9j1)', () => 
     await expect(withTimeout(Promise.reject(abort), false)).rejects.toBe(abort);
     await expect(withTimeout(Promise.reject(abort), true)).rejects.toBe(abort);
   });
+});
+
+describe("one long-lived signal gathers no listeners (mw-6onhpbu)", () => {
+  /** A signed door on a fetch that behaves as the real one does with a signal: already aborted, it sends nothing and
+   * rejects with the reason; aborted later, it errors the unfinished body with the reason. `/events` streams a body
+   * that never ends; `signals` are those of the requests sent, challenges too. */
+  function signalDoor(challengeStatus: () => number = () => 200) {
+    const signals: AbortSignal[] = [];
+    const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
+      const signal = init?.signal as AbortSignal;
+      if (signal.aborted) throw signal.reason;
+      signals.push(signal);
+      if (isChallenge(url)) return challengeStatus() === 200 ? challenge() : json({}, challengeStatus());
+      if (!String(url).endsWith('/events')) return json({ ok: true });
+      return new Response(new ReadableStream({ start: (c) => signal.addEventListener('abort', () => c.error(signal.reason), { once: true }) }));
+    };
+    return { d: new Door({ baseUrl: BASE, key: KEY, fetch: asFetch(fetchImpl) }), signals };
+  }
+
+  it("50 calls, each answered and read, never call the caller's addEventListener", async () => {
+    const caller = new AbortController();
+    const added = vi.spyOn(caller.signal, 'addEventListener');
+    const { d, signals } = signalDoor();
+    for (let i = 0; i < 50; i++) await (await d.fetch('/a', { signal: caller.signal })).json();
+    expect(signals).toHaveLength(100);
+    expect(added).toHaveBeenCalledTimes(0);
+  });
+
+  for (const how of ['with AbortSignal.any', 'with no AbortSignal.any (the fallback)']) {
+    describe(how, () => {
+      const any = Object.getOwnPropertyDescriptor(AbortSignal, 'any')!;
+      beforeEach(() => {
+        if (how !== 'with AbortSignal.any') Object.defineProperty(AbortSignal, 'any', { ...any, value: undefined });
+      });
+      afterEach(() => void Object.defineProperty(AbortSignal, 'any', any));
+
+      it("the caller's abort after the headers errors the streamed body, with the caller's reason", async () => {
+        const caller = new AbortController();
+        const { d, signals } = signalDoor();
+        const response = await d.fetch('/events', { signal: caller.signal });
+        const text = response.text().catch((e: unknown) => e);
+        const reason = new Error('the page was left');
+        caller.abort(reason);
+        expect(await text).toBe(reason);
+        expect(signals.at(-1)?.reason).toBe(reason);
+      });
+
+      it('a signal already aborted rejects with an AbortError, and nothing is sent', async () => {
+        const { d, signals } = signalDoor();
+        await expect(d.fetch('/a', { signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' });
+        expect(signals).toEqual([]);
+      });
+
+      it("aborting one request's own controller leaves the caller's signal and the next request alone", async () => {
+        const caller = new AbortController();
+        let status = 500;
+        const { d, signals } = signalDoor(() => status);
+        // A challenge that fails is aborted by the door itself.
+        await expect(d.fetch('/a', { signal: caller.signal })).rejects.toBeInstanceOf(BackendUnreachableError);
+        expect(signals.map((s) => s.aborted)).toEqual([true]);
+        expect(caller.signal.aborted).toBe(false);
+        status = 200;
+        await expect((await d.fetch('/a', { signal: caller.signal })).json()).resolves.toEqual({ ok: true });
+        expect(signals.map((s) => s.aborted)).toEqual([true, false, false]);
+      });
+    });
+  }
 });

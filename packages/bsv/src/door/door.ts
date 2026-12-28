@@ -15,6 +15,7 @@ import { ApiTimeoutError, BackendUnreachableError, LICENCE_REQUIRED, RefusedErro
 import { fetchMe } from './me.js';
 import type { Me } from './me.js';
 import { API_TIMEOUT_MS, fetchWithin, requestController, withTimeout } from './timeout.js';
+import type { RequestController } from './timeout.js';
 
 /** What the backend's GET /api/challenge issues: plain hex. */
 export const NONCE_SHAPE = /^[0-9a-f]{32,128}$/;
@@ -63,7 +64,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
  * ApiTimeoutError with nothing sent (a 401 is refused before the backend acts), never read as "no reason", and its
  * `request` is aborted. A connection that breaks in the middle of it is a BackendUnreachableError, not "no reason"
  * either. Nor is a read ended by an abort of `request` (the caller's own): its error passes through. */
-async function refusalReason(response: Response, request: AbortController, ms: number): Promise<string | undefined> {
+async function refusalReason(response: Response, request: RequestController, ms: number): Promise<string | undefined> {
   try {
     const body = (await withTimeout(response.clone().json(), false, ms, () => request.abort())) as { reason?: unknown };
     return typeof body.reason === 'string' ? body.reason : undefined;
@@ -134,7 +135,7 @@ export class Door {
 
     // Each try has a controller of its own, so that the door can abort a 401 whose body it gives up on. A response
     // that is returned is never aborted from here.
-    const attempt = async (): Promise<{ response: Response; own: AbortController }> => {
+    const attempt = async (): Promise<{ response: Response; own: RequestController }> => {
       const headers = new Headers(init?.headers);
       if (privateKey && request) headers.set('Authorization', await this.signedAuthorizationHeader(privateKey, request, init?.signal));
       const own = requestController(init?.signal);

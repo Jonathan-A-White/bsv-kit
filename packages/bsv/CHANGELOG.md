@@ -4,6 +4,7 @@ Newest first. Breaking changes come first in a release, each with its migration 
 
 ## 0.3.0 (Unreleased)
 
+- Fixed: `door.fetch` calls on one long-lived signal no longer each leave an `abort` listener on it, where the browser has `AbortSignal.any` (mw-6onhpbu).
 - Fixed: a connection that breaks in the middle of a body is a `BackendUnreachableError` (an `ApiTimeoutError` with `sent` true once a POST went out; `WhatsOnChainReader`: tried again, then `ChainError`), not a raw `TypeError` or, on a 401, "Licence required" (mw-l4ru9j1).
 - Fixed: your own abort while the door waits for a sign-in challenge, or its body, rejects `door.fetch` with the
   `AbortError` at once, no longer with an `ApiTimeoutError` after the time limit (mw-w3jqiys).
