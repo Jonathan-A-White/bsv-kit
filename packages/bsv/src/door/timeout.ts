@@ -20,9 +20,20 @@ function within<T>(work: Promise<T>, ms: number, expired: () => Error, onTimeout
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
-/** `within`, rejecting with an ApiTimeoutError. */
+/** What fetch's TypeError means, whether it failed to connect or lost the connection in the middle of a body. */
+function unreachable(cause: TypeError): BackendUnreachableError {
+  return new BackendUnreachableError('The backend could not be reached. Try again in a moment.', { cause });
+}
+
+/** `within`, rejecting with an ApiTimeoutError. A TypeError of `work` (a connection that broke in the middle of a
+ * body) is a BackendUnreachableError, or, once the request is `sent`, an ApiTimeoutError: what became of it is not
+ * known. Any other error passes as it is. */
 export function withTimeout<T>(work: Promise<T>, sent: boolean, ms = API_TIMEOUT_MS, onTimeout?: () => void): Promise<T> {
-  return within(work, ms, () => new ApiTimeoutError(sent), onTimeout);
+  const mapped = work.catch((err: unknown) => {
+    if (!(err instanceof TypeError)) throw err;
+    throw sent ? new ApiTimeoutError(true) : unreachable(err);
+  });
+  return within(mapped, ms, () => new ApiTimeoutError(sent), onTimeout);
 }
 
 /** `response` with its body read whole, given up on once no byte of it has come for `ms`, counted again from each
@@ -85,7 +96,7 @@ export function fetchWithin(
 ): Promise<Response> {
   const reachable = ((input: string, options?: RequestInit) =>
     Promise.resolve(fetchImpl(input, options)).catch((err: unknown) => {
-      if (err instanceof TypeError) throw new BackendUnreachableError('The backend could not be reached. Try again in a moment.', { cause: err });
+      if (err instanceof TypeError) throw unreachable(err);
       throw err;
     })) as typeof fetch;
   return headersWithin(reachable, url, init, ms, () => new ApiTimeoutError(sent));

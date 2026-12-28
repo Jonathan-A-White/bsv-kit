@@ -440,3 +440,54 @@ describe('WhatsOnChainReader bodies that stall', () => {
     expect(signals.map((signal) => signal.aborted)).toEqual([true, true, true]);
   });
 });
+
+describe('WhatsOnChainReader bodies that break part way (mw-l4ru9j1)', () => {
+  const TXID = 'c'.repeat(64);
+  const broken = new TypeError('terminated');
+
+  /** Headers and a first piece, then the connection breaks: the stream errors, as fetch's does. */
+  function breaks(status = 200): Response {
+    let sent = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) return controller.error(broken);
+        sent = true;
+        controller.enqueue(new TextEncoder().encode('00'));
+      },
+    });
+    return new Response(body, { status });
+  }
+
+  function readerOf(answer: (call: number) => Response) {
+    const count = { calls: 0 };
+    const delays: number[] = [];
+    const fetchFn = (async () => answer(count.calls++)) as typeof fetch;
+    const reader = new WhatsOnChainReader({ fetch: fetchFn, delay: async (ms) => void delays.push(ms) });
+    return { reader, count, delays };
+  }
+
+  it('asks again after a 200 body that breaks once, and returns the whole answer', async () => {
+    const { reader, count, delays } = readerOf((call) => (call === 0 ? breaks() : new Response('00ff\n', { status: 200 })));
+    await expect(reader.getTransactionHex(TXID)).resolves.toBe('00ff');
+    expect(count.calls).toBe(2);
+    expect(delays).toEqual([500]);
+  });
+
+  it('gives up on a 200 body that breaks every time, after 3 tries, with a ChainError whose cause is the break', async () => {
+    const { reader, count, delays } = readerOf(() => breaks());
+    const error = await reader.getTransactionHex(TXID).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ChainError);
+    expect((error as Error).message).toContain('Could not reach WhatsOnChain after 3 tries');
+    expect((error as Error).cause).toBe(broken);
+    expect(count.calls).toBe(3);
+    expect(delays).toEqual([500, 1000]);
+  });
+
+  it('is a ChainError with the status, not tried again, for a 404 body that breaks', async () => {
+    const { reader, count } = readerOf(() => breaks(404));
+    const error = await reader.getUnconfirmedAddressHistory('addr1').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ChainError);
+    expect(error).toMatchObject({ status: 404, message: 'WhatsOnChain said 404' });
+    expect(count.calls).toBe(1);
+  });
+});

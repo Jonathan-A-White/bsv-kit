@@ -182,15 +182,20 @@ export class WhatsOnChainReader implements ChainReader {
     const url = `${this.baseUrl}${path}`;
     let retryDelayMs = INITIAL_RETRY_DELAY_MS;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      let response: Response;
+      let response: Response | undefined;
       const unanswered = new ChainError(`WhatsOnChain did not answer within ${WOC_ANSWER_TIMEOUT_MS / 1000} seconds.`);
       // Each try has its own: aborting one leaves the next alone.
       const own = requestController(init?.signal);
       try {
         response = await headersWithin(this.fetchImpl, url, { ...init, signal: own.signal }, WOC_ANSWER_TIMEOUT_MS, () => unanswered);
+        // A 429's body is never read.
+        if (response.status !== 429) response = await bodyWithin(response, WOC_ANSWER_TIMEOUT_MS, () => unanswered, () => own.abort());
       } catch (error) {
         // Silence is not tried again: the caller has waited long enough.
         if (error === unanswered) throw error;
+        // A connection that broke in the middle of a refusal's body: the status has said it (getTransactionHex
+        // needs the 404). In the middle of an answer's, it is tried again like a rejected fetch.
+        if (response && !response.ok) throw new ChainError(`WhatsOnChain said ${response.status}`, { status: response.status, cause: error });
         // A rejected fetch cannot be told from a 429 here (see MIN_REQUEST_SPACING_MS): retry it the same way.
         if (attempt === MAX_ATTEMPTS) {
           throw new ChainError('Could not reach WhatsOnChain after 3 tries (offline, or rate-limited: its 429 reply carries no CORS header)', { cause: error });
@@ -207,7 +212,6 @@ export class WhatsOnChainReader implements ChainReader {
         retryDelayMs *= 2;
         continue;
       }
-      response = await bodyWithin(response, WOC_ANSWER_TIMEOUT_MS, () => unanswered, () => own.abort());
       if (!response.ok) {
         const bodyText = (await response.text()).trim().slice(0, MAX_ERROR_BODY_CHARS);
         throw new ChainError(`WhatsOnChain said ${response.status}${bodyText ? `: ${bodyText}` : ''}`, { status: response.status });

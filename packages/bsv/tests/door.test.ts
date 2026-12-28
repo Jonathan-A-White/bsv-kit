@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { door } from '../src/index.js';
 import fixture from './fixtures/postern-door.json' with { type: 'json' };
 
-const { Door, ApiTimeoutError, BackendUnreachableError, RefusedError, NoLicenceError, LEGACY, API_TIMEOUT_MS, NONCE_SHAPE, isPermanentRefusal } = door;
+const { Door, ApiTimeoutError, BackendUnreachableError, RefusedError, NoLicenceError, LEGACY, API_TIMEOUT_MS, NONCE_SHAPE, isPermanentRefusal, withTimeout } = door;
 
 const fromHex = (h: string): Uint8Array => new Uint8Array(Buffer.from(h, 'hex'));
 const KEY = fromHex(fixture.keyHex);
@@ -647,5 +647,56 @@ describe("the caller's abort reaches the sign-in challenge (mw-w3jqiys)", () => 
     const { d, count } = doorStallingAt(0, 'no answer');
     await expect(d.fetch('/a', { method: 'POST', body: 'x', signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' });
     expect(count).toEqual({ challenges: 0, signed: 0 });
+  });
+});
+
+describe('a connection that breaks in the middle of a body (mw-l4ru9j1)', () => {
+  const broken = new TypeError('terminated');
+
+  /** Headers and a first piece, then the connection breaks: the stream errors, as fetch's does. */
+  function breaks(status = 200): Response {
+    let sent = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) return controller.error(broken);
+        sent = true;
+        controller.enqueue(new TextEncoder().encode('{"'));
+      },
+    });
+    return new Response(body, { status, headers: { 'Content-Type': 'application/json' } });
+  }
+  const signed = (answer: (url: string) => Response) => new Door({ baseUrl: BASE, key: KEY, fetch: asFetch(async (url: string) => answer(url)) });
+
+  for (const [what, work] of [
+    ["the challenge's", () => signed(() => breaks()).fetch('/a')],
+    ["a 401's", () => signed((url) => (isChallenge(url) ? challenge() : breaks(401))).fetch('/messages', { method: 'POST', body: 'x' })],
+    ["me()'s", () => signed((url) => (isChallenge(url) ? challenge() : breaks())).me()],
+  ] as const) {
+    it(`${what} body breaking is a BackendUnreachableError, with the cause kept, never "Licence required"`, async () => {
+      const error = await work().then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(BackendUnreachableError);
+      expect((error as Error).message).toBe('The backend could not be reached. Try again in a moment.');
+      expect((error as Error).cause).toBe(broken);
+    });
+  }
+
+  it('a 401 whose body is whole but not JSON still says "Licence required"', async () => {
+    const d = signed((url) => (isChallenge(url) ? challenge() : new Response('<html>no</html>', { status: 401 })));
+    await expect(d.fetch('/a')).rejects.toMatchObject({ name: 'RefusedError', message: 'Licence required', status: 401 });
+  });
+
+  it('after the request went out, the read is an ApiTimeoutError whose sent is true: its outcome is not known', async () => {
+    const error = await withTimeout(Promise.reject(broken), true).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiTimeoutError);
+    expect((error as InstanceType<typeof ApiTimeoutError>).sent).toBe(true);
+  });
+
+  it('passes an AbortError through unchanged', async () => {
+    const abort = new DOMException('aborted', 'AbortError');
+    await expect(withTimeout(Promise.reject(abort), false)).rejects.toBe(abort);
+    await expect(withTimeout(Promise.reject(abort), true)).rejects.toBe(abort);
   });
 });

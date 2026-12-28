@@ -147,3 +147,18 @@ describe('fetchMill: a /me that fails (mw-dav23jp)', () => {
     expect(signal?.aborted).toBe(true);
   });
 });
+
+describe('fetchMill: a /me body that breaks part way (mw-l4ru9j1)', () => {
+  it('is a BackendUnreachableError, with the cause kept', async () => {
+    const backend = fakeBackend();
+    const broken = new TypeError('terminated');
+    const fetchImpl = ((input: string | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/api/me')) return backend.fetch(input, init);
+      return Promise.resolve(new Response(new ReadableStream({ start: (c) => c.error(broken) }), { status: 200 }));
+    }) as typeof fetch;
+    const d = new door.Door({ baseUrl: BASE, key: PHONE_KEY, fetch: fetchImpl });
+    const error = await fetchMill(d).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(door.BackendUnreachableError);
+    expect((error as Error).cause).toBe(broken);
+  });
+});
