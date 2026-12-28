@@ -12,6 +12,8 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // Real key and signature work runs many times slower on a busy host: the default 5 s refused sound tests.
+    testTimeout: 30_000,
     include: ['packages/*/tests/**/*.test.{ts,tsx}', 'examples/*/tests/**/*.test.ts', 'scripts/*.test.mjs'],
   },
 });
