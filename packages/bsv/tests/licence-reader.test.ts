@@ -239,6 +239,12 @@ describe('WhatsOnChainReader time limit', () => {
 
   const TXID = 'c'.repeat(64);
 
+  // Taken before useFakeTimers, so it counts real time.
+  const realSetTimeout = setTimeout;
+
+  /** `work` on a starved host: its answer lands 1.5 s of real time late, past vi.waitFor's own 1 s limit. */
+  const starved = <T>(work: Promise<T>) => work.then((value) => new Promise<T>((resolve) => realSetTimeout(() => resolve(value), 1_500)));
+
   /** A WhatsOnChain that never answers: the fetch rejects only when its signal aborts, as a real one does. */
   function silentFetch() {
     const signals: (AbortSignal | null | undefined)[] = [];
@@ -316,9 +322,10 @@ describe('WhatsOnChainReader time limit', () => {
       });
       return new Response(body, { status: 200 });
     }) as typeof fetch;
-    const seen = watch(new WhatsOnChainReader({ fetch: fetchFn, delay: async () => {} }).getTransactionHex(TXID));
+    const seen = watch(starved(new WhatsOnChainReader({ fetch: fetchFn, delay: async () => {} }).getTransactionHex(TXID)));
     await vi.advanceTimersByTimeAsync(145_000);
-    await vi.waitFor(() => expect(seen).toEqual({ value: '00112233ff' }));
+    // vi.waitFor keeps its own 1 s of real time, which testTimeout does not raise: each wait here says its own.
+    await vi.waitFor(() => expect(seen).toEqual({ value: '00112233ff' }), { timeout: 30_000 });
   });
 
   it('makes a licence check reject, not wait for ever, when WhatsOnChain never answers', async () => {
@@ -417,14 +424,14 @@ describe('WhatsOnChainReader bodies that stall', () => {
     const { fetchFn, signals } = fetchOf(() => ({ status: 200, body: (signal) => pacedBody(signal, ['00', '11', '22', '33', '44'], 20_000, true) }));
     const seen = watch(readerFor(fetchFn).getTransactionHex(TXID));
     await vi.advanceTimersByTimeAsync(100_000);
-    await vi.waitFor(() => expect(seen).toEqual({ value: '0011223344' }));
+    await vi.waitFor(() => expect(seen).toEqual({ value: '0011223344' }), { timeout: 30_000 });
     expect(signals[0]?.aborted).toBe(false);
   });
 
   it.each(reads)('%s leaves no timer pending after a read that ended well', async (_name, read, answer) => {
     const { fetchFn } = fetchOf(() => ({ status: 200, body: () => answer }));
     const seen = watch(read(readerFor(fetchFn)));
-    await vi.waitFor(() => expect(seen).toHaveProperty('value'));
+    await vi.waitFor(() => expect(seen).toHaveProperty('value'), { timeout: 30_000 });
     expect(vi.getTimerCount()).toBe(0);
   });
 
